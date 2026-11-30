@@ -152,6 +152,34 @@ Si une publication a échoué à cause du jeton, elle n'est pas refaite toute se
 
 `nugets\socgen` contient les briques internes qu'Artifactory n'a pas encore (`SocGen.ApiBank.*`). Une demande est en cours auprès de l'équipe Artifactory pour les y publier ; le dossier `nugets` pourra alors disparaître.
 
+**Ajouter une brique interne dans `nugets\socgen`**
+
+À faire seulement pour une brique qu'Artifactory ne fournit pas. Le dépôt ignore les fichiers `.nupkg` (règle du `.gitignore`) : il faut donc les ajouter de force, et seulement ceux-là.
+
+1. Copier le fichier `.nupkg` dans le dossier `nugets\socgen` du dépôt.
+2. Depuis la racine du dépôt, vérifier qu'il est bien ignoré :
+   ```powershell
+   git status --ignored --short nugets/socgen
+   ```
+   Vous devez voir une ligne `!! nugets/socgen/<nom du paquet>.nupkg`.
+3. L'ajouter malgré le `.gitignore` :
+   ```powershell
+   git add -f "nugets/socgen/*.nupkg"
+   ```
+   Les guillemets sont nécessaires. Ne **jamais** lancer `git add -f .` : cette commande ajouterait tous les fichiers ignorés du dépôt.
+4. Vérifier :
+   ```powershell
+   git status --short nugets
+   ```
+   Vous devez voir uniquement des lignes `A nugets/socgen/…`.
+5. Créer le commit sur votre branche de travail, puis la pousser et ouvrir une merge request, comme pour tout changement :
+   ```powershell
+   git commit -m "Ajout de <nom du paquet> dans nugets/socgen"
+   ```
+   ```powershell
+   git push
+   ```
+
 **Dépôt d'un package** (compte de build) :
 
 ```powershell
