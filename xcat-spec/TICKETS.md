@@ -13,6 +13,34 @@ Réécriture des tickets XCat-1 à XCat-5 (epic Jira MCA-550) en 4 tickets.
 - Ordre de livraison : T1, T2, T4 avec XGrid seul, puis T3 (pas d'évolution Symphony avant 3 semaines).
 - Niveau de détail : règles, contrats et cas de test, sans implémentation complète.
 
+## Code
+
+```
+xcat-spec/
+├── database/001_xcat_packages.sql                 T4
+├── src/Styx.XCat/
+│   ├── XCatOptions.cs                             T1, T2
+│   ├── XCatServiceCollectionExtensions.cs         T4 (enregistrement)
+│   ├── Packages/                                  T1
+│   │   ├── JobActivity.cs, PackageHash.cs, RunPackageResolver.cs
+│   │   └── PackageDefinition.cs, PackageType.cs, RunPackages.cs, PackageException.cs
+│   ├── Deployment/                                T2
+│   │   └── IPackageDeployer.cs, XGridPackageDeployer.cs, PackageDeploymentException.cs
+│   ├── Catalog/                                   T4
+│   │   └── IPackageCatalog.cs, PackageCatalogRepository.cs, ModelJobPackages.cs
+│   └── Publishing/PackagePublisher.cs             T4
+└── tests/Styx.XCat.Tests/
+    ├── PackageHashTests.cs, RunPackageResolverTests.cs      T1
+    ├── XGridPackageDeployerTests.cs                         T2
+    ├── PackagePublisherTests.cs                             T4
+    └── PackageCatalogRepositoryTests.cs                     T4 (intégration)
+```
+
+- Stack : .NET 8, Dapper, Npgsql ; tests NUnit, NSubstitute, `System.IO.Abstractions.TestingHelpers`.
+- Les tests unitaires utilisent des chemins Windows : à exécuter sous Windows.
+- Tests d'intégration : base PostgreSQL jetable dont la chaîne de connexion est dans `XCAT_TEST_DB` (base vidée à chaque test). Sans cette variable, ils sont ignorés.
+- Code non compilé lors de sa rédaction (NuGet inaccessible depuis l'environnement de rédaction) : première étape du développeur, `dotnet build` puis `dotnet test`.
+
 ## Points à adapter au code existant
 
 - Le « répertoire du modèle » est le dossier qui contient `OmenLaunch` (par exemple `2026.04.01_xgrid_opti_stream`).
@@ -131,10 +159,30 @@ Réécriture des tickets XCat-1 à XCat-5 (epic Jira MCA-550) en 4 tickets.
 **En cas d'échec à n'importe quelle étape** : le run passe en échec avec un message explicite, aucun job n'est envoyé, aucune ligne de déploiement n'est enregistrée pour la plateforme en échec.
 
 **Concurrence (sécurité)**
-- Les insertions utilisent `ON CONFLICT DO NOTHING` : deux soumissions simultanées ne font pas échouer un run sur la contrainte d'unicité. Effet résiduel accepté : un double envoi du même binaire.
-- Si XGrid refuse un second `link` sur le même nom (question 3 de T2), ajouter un verrou par nom de package (`pg_advisory_xact_lock`) autour de la vérification, du déploiement et de l'enregistrement.
+- Verrou PostgreSQL par nom de package (`pg_advisory_lock`) autour de la vérification, du déploiement et de l'enregistrement : deux soumissions simultanées du même package ne déploient pas en même temps.
+- En complément, les insertions utilisent `ON CONFLICT DO NOTHING` : un run n'échoue jamais sur une contrainte d'unicité.
 
-**Configuration.** Liste des plateformes actives ; Symphony désactivé jusqu'à T3.
+**Plateformes actives.** Ce sont les déployeurs enregistrés (`XCatServiceCollectionExtensions`) : XGrid aujourd'hui, T3 ajoutera Symphony.
+
+**Modifications du code Styx existant**
+- `Styx.Domain/Models/ModelJob.cs` : ajouter `public long? ModelPackageId { get; set; }` et `public long? AggregatorPackageId { get; set; }`.
+- `Program.cs` : `builder.Services.AddXCat(connStr, builder.Configuration.GetSection("XCat").Get<XCatOptions>()!);` et la section `XCat` dans `appsettings.json` (racine agrégateur, paramètres XGrid).
+- Flux de soumission, juste avant l'envoi du job à XGrid :
+
+```csharp
+try
+{
+    RunPackages packages = runPackageResolver.Resolve(jobType, modelFolder);
+    await packagePublisher.PublishAsync(modelJob.Id, packages, cancellationToken);
+}
+catch (Exception ex)
+{
+    // Run en échec avec un message explicite, le job n'est pas envoyé à XGrid.
+    // MarkRunAsFailedAsync : à remplacer par le mécanisme existant de Styx.
+    await MarkRunAsFailedAsync(modelJob.Id, ex.Message);
+    return;
+}
+```
 
 **Conventions.** Dapper, connexion, horodatage, migrations : reprendre ce que font les repositories Styx existants.
 
