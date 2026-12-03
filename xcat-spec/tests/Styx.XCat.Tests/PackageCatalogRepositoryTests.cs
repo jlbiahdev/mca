@@ -29,7 +29,7 @@ public sealed class PackageCatalogRepositoryTests
         await using var conn = new NpgsqlConnection(_connectionString);
         // model_job réduit au strict nécessaire pour ces tests.
         await conn.ExecuteAsync("CREATE TABLE IF NOT EXISTS model_job (id BIGINT PRIMARY KEY)");
-        await conn.ExecuteAsync(await File.ReadAllTextAsync(SchemaScriptPath()));
+        await conn.ExecuteAsync(ReadSchemaScript());
     }
 
     [SetUp]
@@ -162,10 +162,11 @@ public sealed class PackageCatalogRepositoryTests
         return new PackageDefinition(name, PackageType.Model, $@"C:\{name}.zip", new string(hashCharacter, 64));
     }
 
-    private static string SchemaScriptPath()
+    private static string ReadSchemaScript()
     {
-        // tests/Styx.XCat.Tests/bin/<config>/net8.0 -> xcat-spec/database
-        return Path.GetFullPath(Path.Combine(
-            TestContext.CurrentContext.TestDirectory, "..", "..", "..", "..", "..", "database", "001_xcat_packages.sql"));
+        using Stream stream = typeof(PackageCatalogRepositoryTests).Assembly
+            .GetManifestResourceStream("001_xcat_packages.sql")!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 }
