@@ -3,15 +3,14 @@ using Npgsql;
 using Styx.XCat.Catalog;
 using Styx.XCat.Packages;
 
-namespace Styx.XCat.Tests;
+namespace Styx.XCat.IntegrationTests;
 
 /// <summary>
 /// Tests d'intégration sur une base PostgreSQL jetable.
-/// Chaîne de connexion dans la variable d'environnement XCAT_TEST_DB ; sans elle, les tests sont ignorés.
+/// Projet lancé à la main (hors build) : chaîne de connexion dans la variable d'environnement XCAT_TEST_DB.
 /// La base est vidée avant chaque test : ne jamais pointer sur une base partagée.
 /// </summary>
 [TestFixture]
-[Category("Integration")]
 public sealed class PackageCatalogRepositoryTests
 {
     private string _connectionString = null!;
@@ -23,7 +22,7 @@ public sealed class PackageCatalogRepositoryTests
         _connectionString = Environment.GetEnvironmentVariable("XCAT_TEST_DB") ?? string.Empty;
         if (string.IsNullOrEmpty(_connectionString))
         {
-            Assert.Ignore("XCAT_TEST_DB non défini : tests d'intégration ignorés.");
+            Assert.Fail("XCAT_TEST_DB non défini : renseigner la chaîne de connexion d'une base de test jetable.");
         }
 
         await using var conn = new NpgsqlConnection(_connectionString);

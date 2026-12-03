@@ -32,13 +32,15 @@ xcat-spec/
 └── tests/Styx.XCat.Tests/
     ├── PackageHashTests.cs, RunPackageResolverTests.cs      T1
     ├── XGridPackageDeployerTests.cs                         T2
-    ├── PackagePublisherTests.cs                             T4
-    └── PackageCatalogRepositoryTests.cs                     T4 (intégration)
+    └── PackagePublisherTests.cs                             T4
+└── tests/Styx.XCat.IntegrationTests/
+    └── PackageCatalogRepositoryTests.cs                     T4 (intégration, hors build)
 ```
 
 - Stack : .NET 8, Dapper, Npgsql ; tests NUnit, NSubstitute, `System.IO.Abstractions.TestingHelpers`.
 - Les tests unitaires utilisent des chemins Windows : à exécuter sous Windows.
-- Tests d'intégration : base PostgreSQL jetable dont la chaîne de connexion est dans `XCAT_TEST_DB` (base vidée à chaque test). Sans cette variable, ils sont ignorés.
+- `Styx.XCat.Tests` (tests mockés) fait partie du build : tous ses tests tournent et le build échoue si l'un d'eux échoue.
+- `Styx.XCat.IntegrationTests` est exclu de la solution buildée (la machine de build n'a pas accès à la base) et se lance à la main sur une machine qui y a accès : base PostgreSQL jetable, chaîne de connexion dans `XCAT_TEST_DB` (base vidée à chaque test). Sans cette variable, les tests échouent avec un message explicite.
 - Code non compilé lors de sa rédaction (NuGet inaccessible depuis l'environnement de rédaction) : première étape du développeur, `dotnet build` puis `dotnet test`.
 
 ## Points à adapter au code existant
@@ -192,4 +194,4 @@ catch (Exception ex)
   - nouveau binaire, nom déjà connu : upload seul ;
   - nouveau nom : upload puis rattachement ;
   - échec XGrid : run en échec, aucune ligne de déploiement, aucun job envoyé.
-- Intégration base de données : contraintes, insertion concurrente, relecture des packages d'un run.
+- Intégration base de données (projet séparé, lancé à la main) : contraintes, insertion concurrente, verrou, relecture des packages d'un run.

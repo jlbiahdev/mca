@@ -16,11 +16,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Script de schéma embarqué dans l'assembly de tests : aucune lecture sur disque. -->
-    <EmbeddedResource Include="..\..\database\001_xcat_packages.sql" LogicalName="001_xcat_packages.sql" />
-  </ItemGroup>
-
-  <ItemGroup>
     <ProjectReference Include="..\..\src\Styx.XCat\Styx.XCat.csproj" />
   </ItemGroup>
 

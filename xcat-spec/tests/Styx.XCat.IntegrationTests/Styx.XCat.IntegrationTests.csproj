@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests d'intégration PostgreSQL, lancés à la main sur une machine qui a accès à la base.
+    Ne pas ajouter ce projet à la solution buildée par la CI : la machine de build n'a pas accès à la base.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+    <PackageReference Include="NUnit" Version="4.*" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Script de schéma embarqué dans l'assembly de tests : aucune lecture sur disque. -->
+    <EmbeddedResource Include="..\..\database\001_xcat_packages.sql" LogicalName="001_xcat_packages.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Styx.XCat\Styx.XCat.csproj" />
+  </ItemGroup>
+
+</Project>
