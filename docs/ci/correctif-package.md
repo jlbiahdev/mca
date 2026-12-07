@@ -15,6 +15,8 @@ Seule la fabrication change ; `download_deploy.ps1`, `deploy.ps1` et `StyxBuild.
 3. nouvelle étape « Création de l'archive applicative » entre la compilation et le packaging, et message final mis à jour ;
 4. la solution, les projets publiés (avec leur sous-dossier dans le package), l'identifiant du package et le nom de l'archive sont lus dans `modules/StyxBuild.psm1` (`Get-StyxConfiguration`), au lieu d'être écrits dans le script. Le zip est créé par `New-StyxZip`, du même module.
 
+5. chaque application est produite avec `dotnet publish` au lieu de `dotnet build` : seul `publish` génère le `web.config` de l'API, sans lequel IIS sert le dossier sans lancer l'application (API « en ligne » mais sans aucun journal). Le résultat reste dépendant du runtime .NET du serveur.
+
 Conséquence : pour ajouter ou déplacer un projet à publier, on modifie la liste `PublishedProjects` de `modules/StyxBuild.psm1`, et non plus les scripts de packaging.
 
 `generate_package.ps1` ci-dessous part de la version transcrite le 20/11. Si le fichier a changé depuis, n'appliquer que ces changements.
@@ -28,7 +30,7 @@ Les deux scripts sont à enregistrer en **UTF-8 avec BOM**.
    ```powershell
    .\generate_package.ps1 -PackageVersion 1.0.0-test
    ```
-   Vous devez voir, à la fin : `Contenu : content\styx_publish.zip, avec :` puis les cinq dossiers.
+   Vous devez voir, à la fin : `Contenu : content\styx_publish.zip, avec :` puis les cinq dossiers. Dans l'archive, `api\web.config` doit être présent, et aucun dossier d'application ne doit contenir `coreclr.dll` (sinon un projet est publié en mode autonome).
 3. Déployer ce package avec `download_deploy.ps1 -PackageFile <chemin du .nupkg affiché>` (ou `deploy.ps1`) sur la machine de test, comme d'habitude.
 
    Vous devez voir l'extraction réussir, puis le déploiement des composants demandés.
@@ -150,22 +152,25 @@ function Build-Project {
 
     Write-Host
     Write-Host '------------------------------------------------------------'
-    Write-Host "Build  : $Name"
-    Write-Host "Projet : $Project"
-    Write-Host "Sortie : $OutputDirectory"
+    Write-Host "Publication : $Name"
+    Write-Host "Projet      : $Project"
+    Write-Host "Sortie      : $OutputDirectory"
     Write-Host '------------------------------------------------------------'
 
+    # publish, et non build : publish produit ce qu'il faut pour le
+    # déploiement, dont le web.config de l'API, sans lequel IIS ne lance
+    # pas l'application.
     Invoke-NativeCommand `
         -Command 'dotnet' `
         -Arguments @(
-            'build'
+            'publish'
             $Project
             '--configuration', $Configuration
             '--no-restore'
             '--output', $OutputDirectory
             '-p:NuGetAudit=false'
         ) `
-        -ErrorMessage "Échec du build de $Name."
+        -ErrorMessage "Échec de la publication de $Name."
 }
 
 function New-PackProject {
@@ -637,22 +642,25 @@ function Build-Project {
 
     Write-Host
     Write-Host '------------------------------------------------------------'
-    Write-Host "Build  : $Name"
-    Write-Host "Projet : $Project"
-    Write-Host "Sortie : $OutputDirectory"
+    Write-Host "Publication : $Name"
+    Write-Host "Projet      : $Project"
+    Write-Host "Sortie      : $OutputDirectory"
     Write-Host '------------------------------------------------------------'
 
+    # publish, et non build : publish produit ce qu'il faut pour le
+    # déploiement, dont le web.config de l'API, sans lequel IIS ne lance
+    # pas l'application.
     Invoke-NativeCommand `
         -Command 'dotnet' `
         -Arguments @(
-            'build'
+            'publish'
             $Project
             '--configuration', $Configuration
             '--no-restore'
             '--output', $OutputDirectory
             '-p:NuGetAudit=false'
         ) `
-        -ErrorMessage "Échec du build de $Name."
+        -ErrorMessage "Échec de la publication de $Name."
 }
 
 function New-PackProject {
