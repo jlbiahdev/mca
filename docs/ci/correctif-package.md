@@ -8,13 +8,16 @@ Les scripts de fabrication (`dev/generate_package.ps1` et `int/package.ps1`) pla
 
 ## La correction
 
-Seule la fabrication change ; `download_deploy.ps1` et `deploy.ps1` ne bougent pas. Dans les deux scripts :
+Seule la fabrication change ; `download_deploy.ps1`, `deploy.ps1` et `StyxBuild.psm1` ne bougent pas. Dans les deux scripts :
 
 1. nouvelle fonction `New-ApplicationArchive`, qui zippe le dossier `payload` en `styx_publish.zip` (séparateurs « / ») ;
 2. le projet de packaging embarque ce zip dans `content\` au lieu des dossiers dans `tools\` ;
-3. nouvelle étape « Création de l'archive applicative » entre la compilation et le packaging, et message final mis à jour.
+3. nouvelle étape « Création de l'archive applicative » entre la compilation et le packaging, et message final mis à jour ;
+4. la solution, les projets publiés (avec leur sous-dossier dans le package), l'identifiant du package et le nom de l'archive sont lus dans `modules/StyxBuild.psm1` (`Get-StyxConfiguration`), au lieu d'être écrits dans le script. Le zip est créé par `New-StyxZip`, du même module.
 
-`generate_package.ps1` ci-dessous part de la version transcrite le 20/11. Si le fichier a changé depuis, n'appliquer que ces trois changements.
+Conséquence : pour ajouter ou déplacer un projet à publier, on modifie la liste `PublishedProjects` de `modules/StyxBuild.psm1`, et non plus les scripts de packaging.
+
+`generate_package.ps1` ci-dessous part de la version transcrite le 20/11. Si le fichier a changé depuis, n'appliquer que ces changements.
 
 Les deux scripts sont à enregistrer en **UTF-8 avec BOM**.
 
@@ -49,22 +52,18 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Racine du dépôt, solution et projets publiés : modules\StyxBuild.psm1.
+Import-Module (Join-Path $PSScriptRoot '..\modules\StyxBuild.psm1') -Force
+
 # ============================================================
 # Configuration
 # ============================================================
-
-$PackageId = 'Styx.Publish'
 
 $PackageOutputDirectory = Join-Path $env:TEMP 'styx_packages'
 $WorkDirectory          = Join-Path $env:TEMP 'styx_package_work'
 $PayloadDirectory       = Join-Path $WorkDirectory 'payload'
 $PackProject            = Join-Path $WorkDirectory 'Styx.Publish.Pack.csproj'
 
-# Archive applicative attendue par download_deploy.ps1 et deploy.ps1 :
-# content\styx_publish.zip dans le package, avec à sa racine
-# api\, hpclite\{scheduler, agent, runner}\ et taskflow\.
-$ApplicationArchiveName = 'styx_publish.zip'
-$ApplicationArchive     = Join-Path $WorkDirectory $ApplicationArchiveName
 
 # ============================================================
 # Fonctions
@@ -169,49 +168,6 @@ function Build-Project {
         -ErrorMessage "Échec du build de $Name."
 }
 
-function New-ApplicationArchive {
-    param(
-        [Parameter(Mandatory)]
-        [string] $SourceDirectory,
-
-        [Parameter(Mandatory)]
-        [string] $ArchiveFile
-    )
-
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-    $source = [IO.Path]::GetFullPath($SourceDirectory).TrimEnd('\', '/')
-
-    if (Test-Path -LiteralPath $ArchiveFile) {
-        Remove-Item -LiteralPath $ArchiveFile -Force
-    }
-
-    $archive = [IO.Compression.ZipFile]::Open(
-        $ArchiveFile,
-        [IO.Compression.ZipArchiveMode]::Create
-    )
-
-    try {
-        foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File -Force) {
-            # Séparateurs « / » : format standard des archives zip.
-            $entryName = $file.FullName.Substring($source.Length + 1).Replace('\', '/')
-
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive,
-                $file.FullName,
-                $entryName,
-                [IO.Compression.CompressionLevel]::Optimal
-            ) | Out-Null
-        }
-    }
-    finally {
-        $archive.Dispose()
-    }
-
-    Assert-File -Path $ArchiveFile -Label 'Archive applicative'
-}
-
 function New-PackProject {
     param(
         [Parameter(Mandatory)]
@@ -278,53 +234,25 @@ try {
     # Validation des outils
     # --------------------------------------------------------
 
-    Assert-Command -Name 'git'
     Assert-Command -Name 'dotnet'
 
     # --------------------------------------------------------
-    # Détection du repository Git
+    # Configuration STYX (modules\StyxBuild.psm1) : racine du dépôt,
+    # solution et projets publiés, avec leur sous-dossier dans le package.
     # --------------------------------------------------------
 
-    $ScriptDirectory = $PSScriptRoot
+    $config = Get-StyxConfiguration -ScriptDirectory $PSScriptRoot
 
-    if ([string]::IsNullOrWhiteSpace($ScriptDirectory)) {
-        $ScriptDirectory = (Get-Location).Path
-    }
+    $RepositoryRoot   = $config.RepositoryRoot
+    $BackendDirectory = $config.BackendRoot
+    $SolutionFile     = $config.SolutionPath
+    $PackageId        = $config.DefaultPackageId
 
-    $RepositoryRoot = & git -C $ScriptDirectory rev-parse --show-toplevel
-
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
-        throw "Impossible de détecter la racine du repository Git depuis '$ScriptDirectory'."
-    }
-
-    $RepositoryRoot = $RepositoryRoot.Trim()
-
-    # --------------------------------------------------------
-    # Chemins des projets
-    # --------------------------------------------------------
-
-    $BackendDirectory = Join-Path $RepositoryRoot 'src\backend'
-    $SolutionFile     = Join-Path $BackendDirectory 'styxapipoc.sln'
-
-    $ApiProject = Join-Path `
-        $BackendDirectory `
-        'Styx.WebApi\Styx.Front.WebApi.csproj'
-
-    $HpcLiteSchedulerProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.HpcLite\scheduler\Styx.Application.HpcLite.Scheduler.csproj'
-
-    $HpcLiteAgentProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.HpcLite\agent\Styx.Application.HpcLite.Agent.csproj'
-
-    $HpcLiteRunnerProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.HpcLite\runner\Styx.Application.HpcLite.Runner.csproj'
-
-    $TaskflowProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.TaskFlow\runner\Styx.Application.TaskFlow.Runner.csproj'
+    # Archive applicative attendue par download_deploy.ps1 et deploy.ps1 :
+    # content\styx_publish.zip dans le package, avec à sa racine
+    # api\, hpclite\{scheduler, agent, runner}\ et taskflow\.
+    $ApplicationArchiveName = $config.PackageArchiveName
+    $ApplicationArchive     = Join-Path $WorkDirectory $ApplicationArchiveName
 
     # --------------------------------------------------------
     # Génération de la version
@@ -356,34 +284,13 @@ try {
     Write-Host "Package version      : $PackageVersion"
     Write-Host "Package destination  : $PackageOutputDirectory"
     Write-Host
-    Write-Host "API                  : $ApiProject"
-    Write-Host "HPC Lite Scheduler   : $HpcLiteSchedulerProject"
-    Write-Host "HPC Lite Agent       : $HpcLiteAgentProject"
-    Write-Host "HPC Lite Runner      : $HpcLiteRunnerProject"
-    Write-Host "Taskflow             : $TaskflowProject"
 
-    # --------------------------------------------------------
-    # Validation des fichiers
-    # --------------------------------------------------------
+    foreach ($project in $config.Projects) {
+        Write-Host ('{0,-21}: {1}' -f $project.Name, $project.Project)
+    }
 
-    Assert-File -Path $SolutionFile -Label 'Solution'
-    Assert-File -Path $ApiProject -Label 'Projet API'
-
-    Assert-File `
-        -Path $HpcLiteSchedulerProject `
-        -Label 'Projet HPC Lite Scheduler'
-
-    Assert-File `
-        -Path $HpcLiteAgentProject `
-        -Label 'Projet HPC Lite Agent'
-
-    Assert-File `
-        -Path $HpcLiteRunnerProject `
-        -Label 'Projet HPC Lite Runner'
-
-    Assert-File `
-        -Path $TaskflowProject `
-        -Label 'Projet Taskflow'
+    # Solution et projets : leur existence est contrôlée par
+    # Get-StyxConfiguration.
 
     # --------------------------------------------------------
     # Initialisation des répertoires
@@ -400,24 +307,6 @@ try {
         -ItemType Directory `
         -Path $PackageOutputDirectory `
         -Force | Out-Null
-
-    $ApiOutput = Join-Path $PayloadDirectory 'api'
-
-    $HpcLiteSchedulerOutput = Join-Path `
-        $PayloadDirectory `
-        'hpclite\scheduler'
-
-    $HpcLiteAgentOutput = Join-Path `
-        $PayloadDirectory `
-        'hpclite\agent'
-
-    $HpcLiteRunnerOutput = Join-Path `
-        $PayloadDirectory `
-        'hpclite\runner'
-
-    $TaskflowOutput = Join-Path `
-        $PayloadDirectory `
-        'taskflow'
 
     # --------------------------------------------------------
     # Restore de la solution
@@ -446,30 +335,12 @@ try {
     Write-Host 'Build des applications'
     Write-Host '============================================================'
 
-    Build-Project `
-        -Name 'API' `
-        -Project $ApiProject `
-        -OutputDirectory $ApiOutput
-
-    Build-Project `
-        -Name 'HPC Lite Scheduler' `
-        -Project $HpcLiteSchedulerProject `
-        -OutputDirectory $HpcLiteSchedulerOutput
-
-    Build-Project `
-        -Name 'HPC Lite Agent' `
-        -Project $HpcLiteAgentProject `
-        -OutputDirectory $HpcLiteAgentOutput
-
-    Build-Project `
-        -Name 'HPC Lite Runner' `
-        -Project $HpcLiteRunnerProject `
-        -OutputDirectory $HpcLiteRunnerOutput
-
-    Build-Project `
-        -Name 'Taskflow' `
-        -Project $TaskflowProject `
-        -OutputDirectory $TaskflowOutput
+    foreach ($project in $config.Projects) {
+        Build-Project `
+            -Name $project.Name `
+            -Project $project.Project `
+            -OutputDirectory (Join-Path $PayloadDirectory $project.Folder)
+    }
 
     # --------------------------------------------------------
     # Création de l'archive applicative
@@ -480,9 +351,11 @@ try {
     Write-Host "Création de l'archive applicative"
     Write-Host '============================================================'
 
-    New-ApplicationArchive `
+    New-StyxZip `
         -SourceDirectory $PayloadDirectory `
-        -ArchiveFile $ApplicationArchive
+        -ZipFile $ApplicationArchive
+
+    Assert-File -Path $ApplicationArchive -Label 'Archive applicative'
 
     Write-Host "Archive : $ApplicationArchive"
 
@@ -588,11 +461,9 @@ try {
     Write-Host "  $($GeneratedPackage.FullName)" -ForegroundColor Cyan
     Write-Host
     Write-Host "Contenu : content\$ApplicationArchiveName, avec :"
-    Write-Host '  api'
-    Write-Host '  hpclite\scheduler'
-    Write-Host '  hpclite\agent'
-    Write-Host '  hpclite\runner'
-    Write-Host '  taskflow'
+    foreach ($project in $config.Projects) {
+        Write-Host "  $($project.Folder)"
+    }
     Write-Host
 
     exit 0
@@ -665,6 +536,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Solution et projets publiés : modules\StyxBuild.psm1.
+Import-Module (Join-Path $PSScriptRoot '..\modules\StyxBuild.psm1') -Force
+
 # ============================================================
 # Configuration
 # ============================================================
@@ -672,18 +546,11 @@ $ErrorActionPreference = 'Stop'
 # En intégration, les applications sont toujours compilées en Release.
 $Configuration = 'Release'
 
-$PackageId = 'Styx.Publish'
-
 $PackageOutputDirectory = $OutputDirectory
 $WorkDirectory          = Join-Path $OutputDirectory '_work'
 $PayloadDirectory       = Join-Path $WorkDirectory 'payload'
 $PackProject            = Join-Path $WorkDirectory 'Styx.Publish.Pack.csproj'
 
-# Archive applicative attendue par download_deploy.ps1 et deploy.ps1 :
-# content\styx_publish.zip dans le package, avec à sa racine
-# api\, hpclite\{scheduler, agent, runner}\ et taskflow\.
-$ApplicationArchiveName = 'styx_publish.zip'
-$ApplicationArchive     = Join-Path $WorkDirectory $ApplicationArchiveName
 
 # ============================================================
 # Fonctions
@@ -788,49 +655,6 @@ function Build-Project {
         -ErrorMessage "Échec du build de $Name."
 }
 
-function New-ApplicationArchive {
-    param(
-        [Parameter(Mandatory)]
-        [string] $SourceDirectory,
-
-        [Parameter(Mandatory)]
-        [string] $ArchiveFile
-    )
-
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-    $source = [IO.Path]::GetFullPath($SourceDirectory).TrimEnd('\', '/')
-
-    if (Test-Path -LiteralPath $ArchiveFile) {
-        Remove-Item -LiteralPath $ArchiveFile -Force
-    }
-
-    $archive = [IO.Compression.ZipFile]::Open(
-        $ArchiveFile,
-        [IO.Compression.ZipArchiveMode]::Create
-    )
-
-    try {
-        foreach ($file in Get-ChildItem -LiteralPath $source -Recurse -File -Force) {
-            # Séparateurs « / » : format standard des archives zip.
-            $entryName = $file.FullName.Substring($source.Length + 1).Replace('\', '/')
-
-            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive,
-                $file.FullName,
-                $entryName,
-                [IO.Compression.CompressionLevel]::Optimal
-            ) | Out-Null
-        }
-    }
-    finally {
-        $archive.Dispose()
-    }
-
-    Assert-File -Path $ArchiveFile -Label 'Archive applicative'
-}
-
 function New-PackProject {
     param(
         [Parameter(Mandatory)]
@@ -903,11 +727,20 @@ try {
     # Racine des sources (fournie par le runner, sans git)
     # --------------------------------------------------------
 
-    if (-not (Test-Path -LiteralPath $RepositoryRoot -PathType Container)) {
-        throw "Racine des sources introuvable : $RepositoryRoot"
-    }
+    # Configuration STYX (modules\StyxBuild.psm1), environnement int :
+    # solution et projets publiés, avec leur sous-dossier dans le package.
+    $config = Get-StyxConfiguration -RepositoryRoot $RepositoryRoot -Environment 'int'
 
-    $RepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\')
+    $RepositoryRoot   = $config.RepositoryRoot
+    $BackendDirectory = $config.BackendRoot
+    $SolutionFile     = $config.SolutionPath
+    $PackageId        = $config.DefaultPackageId
+
+    # Archive applicative attendue par download_deploy.ps1 et deploy.ps1 :
+    # content\styx_publish.zip dans le package, avec à sa racine
+    # api\, hpclite\{scheduler, agent, runner}\ et taskflow\.
+    $ApplicationArchiveName = $config.PackageArchiveName
+    $ApplicationArchive     = Join-Path $WorkDirectory $ApplicationArchiveName
 
     # Paquets NuGet restaurés dans un dossier propre au build (vidé avec les
     # sources à chaque commit), et non dans le cache de la machine : chaque
@@ -918,35 +751,12 @@ try {
     Write-Host "Paquets NuGet : $env:NUGET_PACKAGES"
 
     # --------------------------------------------------------
-    # Chemins des projets
+    # Sources NuGet
     # --------------------------------------------------------
-
-    $BackendDirectory = Join-Path $RepositoryRoot 'src\backend'
-    $SolutionFile     = Join-Path $BackendDirectory 'styxapipoc.sln'
 
     # Le projet de packaging est créé hors du dépôt : on lui donne
     # explicitement les sources NuGet du dépôt.
     $NuGetConfig      = Join-Path $BackendDirectory 'nuget.config'
-
-    $ApiProject = Join-Path `
-        $BackendDirectory `
-        'Styx.WebApi\Styx.Front.WebApi.csproj'
-
-    $HpcLiteSchedulerProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.HpcLite\scheduler\Styx.Application.HpcLite.Scheduler.csproj'
-
-    $HpcLiteAgentProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.HpcLite\agent\Styx.Application.HpcLite.Agent.csproj'
-
-    $HpcLiteRunnerProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.HpcLite\runner\Styx.Application.HpcLite.Runner.csproj'
-
-    $TaskflowProject = Join-Path `
-        $BackendDirectory `
-        'Styx.Application.TaskFlow\runner\Styx.Application.TaskFlow.Runner.csproj'
 
     # --------------------------------------------------------
     # Génération de la version
@@ -969,35 +779,18 @@ try {
     Write-Host "Package version      : $PackageVersion"
     Write-Host "Package destination  : $PackageOutputDirectory"
     Write-Host
-    Write-Host "API                  : $ApiProject"
-    Write-Host "HPC Lite Scheduler   : $HpcLiteSchedulerProject"
-    Write-Host "HPC Lite Agent       : $HpcLiteAgentProject"
-    Write-Host "HPC Lite Runner      : $HpcLiteRunnerProject"
-    Write-Host "Taskflow             : $TaskflowProject"
+
+    foreach ($project in $config.Projects) {
+        Write-Host ('{0,-21}: {1}' -f $project.Name, $project.Project)
+    }
 
     # --------------------------------------------------------
     # Validation des fichiers
     # --------------------------------------------------------
 
-    Assert-File -Path $SolutionFile -Label 'Solution'
+    # Solution et projets : leur existence est contrôlée par
+    # Get-StyxConfiguration.
     Assert-File -Path $NuGetConfig -Label 'Configuration NuGet'
-    Assert-File -Path $ApiProject -Label 'Projet API'
-
-    Assert-File `
-        -Path $HpcLiteSchedulerProject `
-        -Label 'Projet HPC Lite Scheduler'
-
-    Assert-File `
-        -Path $HpcLiteAgentProject `
-        -Label 'Projet HPC Lite Agent'
-
-    Assert-File `
-        -Path $HpcLiteRunnerProject `
-        -Label 'Projet HPC Lite Runner'
-
-    Assert-File `
-        -Path $TaskflowProject `
-        -Label 'Projet Taskflow'
 
     # --------------------------------------------------------
     # Initialisation des répertoires
@@ -1014,24 +807,6 @@ try {
         -ItemType Directory `
         -Path $PackageOutputDirectory `
         -Force | Out-Null
-
-    $ApiOutput = Join-Path $PayloadDirectory 'api'
-
-    $HpcLiteSchedulerOutput = Join-Path `
-        $PayloadDirectory `
-        'hpclite\scheduler'
-
-    $HpcLiteAgentOutput = Join-Path `
-        $PayloadDirectory `
-        'hpclite\agent'
-
-    $HpcLiteRunnerOutput = Join-Path `
-        $PayloadDirectory `
-        'hpclite\runner'
-
-    $TaskflowOutput = Join-Path `
-        $PayloadDirectory `
-        'taskflow'
 
     # --------------------------------------------------------
     # Restore de la solution
@@ -1060,30 +835,12 @@ try {
     Write-Host 'Build des applications'
     Write-Host '============================================================'
 
-    Build-Project `
-        -Name 'API' `
-        -Project $ApiProject `
-        -OutputDirectory $ApiOutput
-
-    Build-Project `
-        -Name 'HPC Lite Scheduler' `
-        -Project $HpcLiteSchedulerProject `
-        -OutputDirectory $HpcLiteSchedulerOutput
-
-    Build-Project `
-        -Name 'HPC Lite Agent' `
-        -Project $HpcLiteAgentProject `
-        -OutputDirectory $HpcLiteAgentOutput
-
-    Build-Project `
-        -Name 'HPC Lite Runner' `
-        -Project $HpcLiteRunnerProject `
-        -OutputDirectory $HpcLiteRunnerOutput
-
-    Build-Project `
-        -Name 'Taskflow' `
-        -Project $TaskflowProject `
-        -OutputDirectory $TaskflowOutput
+    foreach ($project in $config.Projects) {
+        Build-Project `
+            -Name $project.Name `
+            -Project $project.Project `
+            -OutputDirectory (Join-Path $PayloadDirectory $project.Folder)
+    }
 
     # --------------------------------------------------------
     # Création de l'archive applicative
@@ -1094,9 +851,11 @@ try {
     Write-Host "Création de l'archive applicative"
     Write-Host '============================================================'
 
-    New-ApplicationArchive `
+    New-StyxZip `
         -SourceDirectory $PayloadDirectory `
-        -ArchiveFile $ApplicationArchive
+        -ZipFile $ApplicationArchive
+
+    Assert-File -Path $ApplicationArchive -Label 'Archive applicative'
 
     Write-Host "Archive : $ApplicationArchive"
 
@@ -1203,11 +962,9 @@ try {
     Write-Host "  $($GeneratedPackage.FullName)" -ForegroundColor Cyan
     Write-Host
     Write-Host "Contenu : content\$ApplicationArchiveName, avec :"
-    Write-Host '  api'
-    Write-Host '  hpclite\scheduler'
-    Write-Host '  hpclite\agent'
-    Write-Host '  hpclite\runner'
-    Write-Host '  taskflow'
+    foreach ($project in $config.Projects) {
+        Write-Host "  $($project.Folder)"
+    }
     Write-Host
 
     exit 0

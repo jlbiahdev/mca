@@ -10,7 +10,7 @@ Le runner ne compile pas l'application lui-même : il lance ces trois scripts, q
 
 ## À savoir
 
-- **Le runner utilise les scripts du code qu'il compile.** Si un développeur ajoute un projet à publier ou déplace un projet à publier dans la solution, il doit mettre à jour `package.ps1` dans la même merge request.
+- **Le runner utilise les scripts du code qu'il compile.** Si un développeur ajoute un projet à publier ou déplace un projet à publier dans la solution, il doit mettre à jour la liste `PublishedProjects` de `modules/StyxBuild.psm1` dans la même merge request.
 - **Les briques logicielles (paquets NuGet) sont téléchargées à chaque fois** dans le dossier `D:\ci\build\.nuget`, effacé avec le code à chaque nouveau commit. Ainsi, chaque fabrication vérifie qu'Artifactory fournit bien tout ce qu'il faut.
 - **Les identifiants Artifactory sont fournis par le runner.** Les scripts ne modifient jamais le code.
 - Les réglages (adresse d'Artifactory, configuration de compilation) sont dans `config/int.psd1`.
