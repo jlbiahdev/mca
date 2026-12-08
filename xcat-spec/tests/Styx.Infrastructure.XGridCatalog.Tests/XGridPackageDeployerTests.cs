@@ -1,5 +1,7 @@
-using System.IO.Abstractions.TestingHelpers;
 using System.Net;
+using System.Text;
+using NSubstitute;
+using Styx.Domain.Interfaces.Services;
 using Styx.Infrastructure.XGridCatalog.Deployment;
 using Styx.Infrastructure.XGridCatalog.Packages;
 
@@ -20,10 +22,8 @@ public sealed class XGridPackageDeployerTests
     public void SetUp()
     {
         _handler = new RecordingHandler();
-        var fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>
-        {
-            [ZipPath] = new("zip content"),
-        });
+        var fileManager = Substitute.For<IFileManager>();
+        fileManager.OpenRead(ZipPath).Returns(_ => new MemoryStream(Encoding.UTF8.GetBytes("zip content")));
         var options = new XCatOptions
         {
             XGrid = new XGridOptions
@@ -35,7 +35,7 @@ public sealed class XGridPackageDeployerTests
                 ModelServices = ["serviceA"],
             }
         };
-        _deployer = new XGridPackageDeployer(new HttpClient(_handler), fileSystem, options);
+        _deployer = new XGridPackageDeployer(new HttpClient(_handler), fileManager, options);
     }
 
     [Test]

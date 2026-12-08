@@ -4,10 +4,9 @@ namespace Styx.Infrastructure.XGridCatalog;
 public sealed class XCatOptions
 {
     /// <summary>
-    /// Début commun des chemins d'agrégateur, par exemple \\serveur\partage\Omen\Omen_aggregator.
-    /// La suite du chemin donne le nom du package agrégateur.
+    /// Active le déploiement des packages avant le storage (T3 : false ; T4 : true).
     /// </summary>
-    public string AggregatorRootPath { get; set; } = string.Empty;
+    public bool Enabled { get; set; }
 
     public XGridOptions XGrid { get; set; } = new();
 }

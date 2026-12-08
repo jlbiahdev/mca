@@ -1,5 +1,5 @@
 using Styx.Infrastructure.XGridCatalog.Interfaces;
-using System.IO.Abstractions;
+using Styx.Domain.Interfaces.Services;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Styx.Infrastructure.XGridCatalog.Packages;
@@ -7,9 +7,11 @@ using Styx.Infrastructure.XGridCatalog.Packages;
 namespace Styx.Infrastructure.XGridCatalog.Deployment;
 
 /// <summary>
-/// T2 — Déploie un package sur Azure via l'API XGrid, en deux appels :
+/// T4 — Déploie un package sur Azure via l'API XGrid, en deux appels :
 /// 1. upload du zip (toujours) ;
 /// 2. rattachement du package à son SessionType (seulement au premier déploiement de ce nom).
+/// Le HttpClient reçu est déjà authentifié (SgConnect, construit par l'appelant) ; XGridClient n'est pas modifié.
+/// Paramètres d'URL (clientId, email) repris de la page wiki : à confirmer avec l'équipe XGrid (T4).
 /// </summary>
 public sealed class XGridPackageDeployer : IPackageDeployer
 {
@@ -17,13 +19,13 @@ public sealed class XGridPackageDeployer : IPackageDeployer
     public const string PlatformName = "Azure";
 
     private readonly HttpClient _httpClient;
-    private readonly IFileSystem _fileSystem;
+    private readonly IFileManager _fileManager;
     private readonly XGridOptions _options;
 
-    public XGridPackageDeployer(HttpClient httpClient, IFileSystem fileSystem, XCatOptions options)
+    public XGridPackageDeployer(HttpClient httpClient, IFileManager fileManager, XCatOptions options)
     {
         _httpClient = httpClient;
-        _fileSystem = fileSystem;
+        _fileManager = fileManager;
         _options = options.XGrid;
     }
 
@@ -44,7 +46,7 @@ public sealed class XGridPackageDeployer : IPackageDeployer
         string url = BuildUrl($"data/deploy/{Uri.EscapeDataString(package.Name)}");
 
         // Le zip est envoyé en flux : il n'est jamais chargé entièrement en mémoire.
-        await using Stream zip = _fileSystem.File.OpenRead(package.ZipPath);
+        await using Stream zip = _fileManager.OpenRead(package.ZipPath);
         using var content = new StreamContent(zip);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
 

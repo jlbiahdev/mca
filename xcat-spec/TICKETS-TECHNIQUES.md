@@ -21,9 +21,10 @@ Migration sans rupture : TS2 écrit à la fois en base et dans le fichier, TS3 b
 - La plateforme enregistrée dans `package_deployment.platform` est la cible derrière XGrid : `Azure`, puis `Symphony`.
 - Pas de `System.IO.Abstractions` : les accès disque passent par `IFileManager`, simulé dans les tests.
 
-## Point ouvert
+## Points d'attention
 
-- Ajout de `Stream OpenRead(string path)` à `IFileManager` (XCat T3) : à valider.
+- `IFileManager` reçoit `Stream OpenRead(string path)` (XCat T3) et `string ReadAggregatorPath(string configXmlPath)` (XCat T1).
+- Le runner doit avoir `IFileManager` dans son conteneur d'injection (à vérifier lors de XCat T3).
 
 ---
 
@@ -150,6 +151,7 @@ Préalables : BUG et TS3.
 - `Deployment/XGridPackageDeployer.cs` : `Platform = "Azure"`, appel `deploy`, puis `link` au premier déploiement d'un nom.
 - Authentification : `HttpClient` construit avec `SgConnectAuthHandler` et `SgConnectTokenProvider` de XGrid-Client (si publics), à partir des mêmes paramètres SgConnect que `XGridContext`. `XGridClient` n'est pas modifié.
 - `Deployment/PackageDeploymentException.cs`.
+- Runner : `services.AddXGridPackageDeployer(authHandler, xcatOptions)` (gestionnaire authentifié construit à partir des paramètres SgConnect).
 - Activation : `XCat:Enabled` à `true`.
 - Tests : `XGridPackageDeployerTests` (faux `HttpMessageHandler`).
 

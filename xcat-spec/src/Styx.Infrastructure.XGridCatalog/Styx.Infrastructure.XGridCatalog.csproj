@@ -10,7 +10,11 @@
     <PackageReference Include="Dapper" Version="2.*" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.*" />
     <PackageReference Include="Npgsql" Version="8.*" />
-    <PackageReference Include="System.IO.Abstractions" Version="21.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- IFileManager. Chemin à adapter à l'arborescence de la solution. -->
+    <ProjectReference Include="..\Styx.Domain\Styx.Domain.csproj" />
   </ItemGroup>
 
 </Project>

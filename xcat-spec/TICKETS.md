@@ -17,29 +17,30 @@ Réécriture des tickets XCat-1 à XCat-5 (epic Jira MCA-550) en 4 tickets.
 
 ```
 xcat-spec/
-├── database/001_xcat_packages.sql                 T4
+├── TICKETS-TECHNIQUES.md                          tickets techniques (ordre de livraison, classes à reprendre)
+├── database/001_xcat_packages.sql                 XCat T3
 ├── src/Styx.Infrastructure.XGridCatalog/
-│   ├── XCatOptions.cs                             T1, T2
-│   ├── XCatServiceCollectionExtensions.cs         T4 (enregistrement)
-│   ├── Packages/                                  T1
-│   │   ├── JobActivity.cs, PackageHash.cs, RunPackageResolver.cs
-│   │   └── PackageDefinition.cs, PackageType.cs, RunPackages.cs, PackageException.cs
-│   ├── Interfaces/                                T2, T4
+│   ├── XCatOptions.cs                             T3, T4
+│   ├── XCatServiceCollectionExtensions.cs         T3 (AddXCat), T4 (AddXGridPackageDeployer)
+│   ├── Packages/                                  T3
+│   │   ├── PackageDefinition.cs, PackageType.cs, RunPackages.cs
+│   │   └── PackageHash.cs, RunPackagesFactory.cs
+│   ├── Interfaces/                                T3
 │   │   └── IPackageDeployer.cs, IPackageCatalog.cs
-│   ├── Deployment/                                T2
-│   │   └── XGridPackageDeployer.cs, PackageDeploymentException.cs
-│   ├── Catalog/                                   T4
+│   ├── Catalog/                                   T3
 │   │   └── PackageCatalogRepository.cs, ModelJobPackages.cs
-│   └── Publishing/PackagePublisher.cs             T4
+│   ├── Publishing/PackagePublisher.cs             T3
+│   └── Deployment/                                T4
+│       └── XGridPackageDeployer.cs, PackageDeploymentException.cs
 └── tests/Styx.Infrastructure.XGridCatalog.Tests/
-    ├── PackageHashTests.cs, RunPackageResolverTests.cs      T1
-    ├── XGridPackageDeployerTests.cs                         T2
-    └── PackagePublisherTests.cs                             T4
+    ├── PackageHashTests.cs, RunPackagesFactoryTests.cs      T3
+    ├── PackagePublisherTests.cs                             T3
+    └── XGridPackageDeployerTests.cs                         T4
 └── tests/Styx.Infrastructure.XGridCatalog.IntegrationTests/
-    └── PackageCatalogRepositoryTests.cs                     T4 (intégration, hors build)
+    └── PackageCatalogRepositoryTests.cs                     T3 (intégration, hors build)
 ```
 
-- Stack : .NET 8, Dapper, Npgsql ; tests NUnit, NSubstitute, `System.IO.Abstractions.TestingHelpers`.
+- Stack : .NET 8, Dapper, Npgsql ; tests NUnit, NSubstitute. Accès disque via `IFileManager` (Styx.Domain), simulé dans les tests.
 - Les tests unitaires utilisent des chemins Windows : à exécuter sous Windows.
 - `Styx.Infrastructure.XGridCatalog.Tests` (tests mockés) fait partie du build : tous ses tests tournent et le build échoue si l'un d'eux échoue.
 - `Styx.Infrastructure.XGridCatalog.IntegrationTests` est exclu de la solution buildée (la machine de build n'a pas accès à la base) et se lance à la main sur une machine qui y a accès : base PostgreSQL jetable, chaîne de connexion dans `XCAT_TEST_DB` (base vidée à chaque test). Sans cette variable, les tests échouent avec un message explicite.
@@ -91,7 +92,7 @@ xcat-spec/
 - Un test par activité et un test par cas d'erreur.
 - Lecture du `config.xml` à partir d'un contenu XML, sans fichier réel.
 - Empreinte vérifiée sur un vecteur connu.
-- Aucun test ne dépend du système de fichiers réel : abstraction existante dans Styx, sinon `System.IO.Abstractions` (nouvelle dépendance à valider).
+- Aucun test ne dépend du système de fichiers réel : `IFileManager`, simulé.
 
 **Hors périmètre** : catalogue, déploiement, soumission.
 
@@ -168,25 +169,7 @@ xcat-spec/
 
 **Plateformes actives.** Ce sont les déployeurs enregistrés (`XCatServiceCollectionExtensions`) : Azure aujourd'hui, T3 ajoutera Symphony.
 
-**Modifications du code Styx existant**
-- `Styx.Domain/Models/ModelJob.cs` : ajouter `public long? ModelPackageId { get; set; }` et `public long? AggregatorPackageId { get; set; }`.
-- `Program.cs` : `builder.Services.AddXCat(connStr, builder.Configuration.GetSection("XCat").Get<XCatOptions>()!);` et la section `XCat` dans `appsettings.json` (racine agrégateur, paramètres XGrid).
-- Flux de soumission, juste avant l'envoi du job à XGrid :
-
-```csharp
-try
-{
-    RunPackages packages = runPackageResolver.Resolve(jobType, modelFolder);
-    await packagePublisher.PublishAsync(modelJob.Id, packages, cancellationToken);
-}
-catch (Exception ex)
-{
-    // Run en échec avec un message explicite, le job n'est pas envoyé à XGrid.
-    // MarkRunAsFailedAsync : à remplacer par le mécanisme existant de Styx.
-    await MarkRunAsFailedAsync(modelJob.Id, ex.Message);
-    return;
-}
-```
+**Modifications du code Styx existant** : voir `TICKETS-TECHNIQUES.md` (XCat T3). Le déploiement a lieu dans le runner, entre « Data Initialization » et « Storage » ; un échec fait passer le run à `Failed` (ticket BUG).
 
 **Conventions.** Dapper, connexion, horodatage, migrations : reprendre ce que font les repositories Styx existants.
 
