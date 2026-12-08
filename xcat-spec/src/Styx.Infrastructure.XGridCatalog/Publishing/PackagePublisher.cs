@@ -1,8 +1,9 @@
-using Styx.XCat.Catalog;
-using Styx.XCat.Deployment;
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Interfaces;
+using Styx.Infrastructure.XGridCatalog.Catalog;
+using Styx.Infrastructure.XGridCatalog.Deployment;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Publishing;
+namespace Styx.Infrastructure.XGridCatalog.Publishing;
 
 /// <summary>
 /// T4 — Appelé dans le flux de soumission, avant l'envoi du job à XGrid :
@@ -14,7 +15,7 @@ public sealed class PackagePublisher
     private readonly IPackageCatalog _catalog;
     private readonly IReadOnlyList<IPackageDeployer> _deployers;
 
-    /// <param name="deployers">Plateformes actives : XGrid aujourd'hui, Symphony quand T3 sera livré.</param>
+    /// <param name="deployers">Plateformes actives : Azure aujourd'hui, Symphony quand T3 sera livré.</param>
     public PackagePublisher(IPackageCatalog catalog, IEnumerable<IPackageDeployer> deployers)
     {
         _catalog = catalog;

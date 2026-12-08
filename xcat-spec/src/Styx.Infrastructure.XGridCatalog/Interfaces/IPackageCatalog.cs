@@ -1,6 +1,6 @@
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Catalog;
+namespace Styx.Infrastructure.XGridCatalog.Interfaces;
 
 /// <summary>Accès au catalogue des packages (tables package_catalog et package_deployment).</summary>
 public interface IPackageCatalog

@@ -1,8 +1,8 @@
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Deployment;
+namespace Styx.Infrastructure.XGridCatalog.Interfaces;
 
-/// <summary>Déploie un package sur une plateforme (XGrid aujourd'hui, Symphony avec T3).</summary>
+/// <summary>Déploie un package sur une plateforme derrière XGrid (Azure aujourd'hui, Symphony avec T3).</summary>
 public interface IPackageDeployer
 {
     /// <summary>Nom de la plateforme, enregistré dans package_deployment.platform.</summary>

@@ -1,4 +1,4 @@
-namespace Styx.XCat.Packages;
+namespace Styx.Infrastructure.XGridCatalog.Packages;
 
 /// <summary>
 /// Un package à déployer : son nom (qui sert aussi de SessionType), son type,

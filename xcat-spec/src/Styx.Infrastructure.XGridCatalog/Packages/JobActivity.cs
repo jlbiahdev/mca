@@ -1,4 +1,4 @@
-namespace Styx.XCat.Packages;
+namespace Styx.Infrastructure.XGridCatalog.Packages;
 
 /// <summary>
 /// Activité utilisée comme préfixe du nom du package modèle.

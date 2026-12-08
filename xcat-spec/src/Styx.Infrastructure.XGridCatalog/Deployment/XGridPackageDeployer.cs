@@ -1,18 +1,20 @@
+using Styx.Infrastructure.XGridCatalog.Interfaces;
 using System.IO.Abstractions;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Deployment;
+namespace Styx.Infrastructure.XGridCatalog.Deployment;
 
 /// <summary>
-/// T2 — Déploie un package sur XGrid via son API, en deux appels :
+/// T2 — Déploie un package sur Azure via l'API XGrid, en deux appels :
 /// 1. upload du zip (toujours) ;
 /// 2. rattachement du package à son SessionType (seulement au premier déploiement de ce nom).
 /// </summary>
 public sealed class XGridPackageDeployer : IPackageDeployer
 {
-    public const string PlatformName = "XGrid";
+    // XGrid est la façade ; la plateforme enregistrée est la cible derrière.
+    public const string PlatformName = "Azure";
 
     private readonly HttpClient _httpClient;
     private readonly IFileSystem _fileSystem;

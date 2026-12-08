@@ -2,7 +2,7 @@ using System.IO.Abstractions;
 using System.Xml;
 using System.Xml.Linq;
 
-namespace Styx.XCat.Packages;
+namespace Styx.Infrastructure.XGridCatalog.Packages;
 
 /// <summary>
 /// T1 — Identifie les deux packages d'un run (modèle et agrégateur) :

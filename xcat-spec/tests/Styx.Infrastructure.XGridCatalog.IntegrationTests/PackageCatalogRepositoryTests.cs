@@ -1,9 +1,9 @@
 using Dapper;
 using Npgsql;
-using Styx.XCat.Catalog;
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Catalog;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.IntegrationTests;
+namespace Styx.Infrastructure.XGridCatalog.IntegrationTests;
 
 /// <summary>
 /// Tests d'intégration sur une base PostgreSQL jetable.
@@ -76,15 +76,15 @@ public sealed class PackageCatalogRepositoryTests
     {
         long id = await _repository.GetOrCreatePackageIdAsync(Package("savings_2026.04.01_init", 'a'), CancellationToken.None);
 
-        await _repository.AddDeploymentAsync(id, "XGrid", CancellationToken.None);
-        await _repository.AddDeploymentAsync(id, "XGrid", CancellationToken.None); // sans erreur grâce à ON CONFLICT
+        await _repository.AddDeploymentAsync(id, "Azure", CancellationToken.None);
+        await _repository.AddDeploymentAsync(id, "Azure", CancellationToken.None); // sans erreur grâce à ON CONFLICT
 
-        bool onXGrid = await _repository.IsDeployedAsync(id, "XGrid", CancellationToken.None);
+        bool onAzure = await _repository.IsDeployedAsync(id, "Azure", CancellationToken.None);
         bool onSymphony = await _repository.IsDeployedAsync(id, "Symphony", CancellationToken.None);
 
         Assert.Multiple(() =>
         {
-            Assert.That(onXGrid, Is.True);
+            Assert.That(onAzure, Is.True);
             Assert.That(onSymphony, Is.False);
         });
     }
@@ -93,10 +93,10 @@ public sealed class PackageCatalogRepositoryTests
     public async Task Name_is_known_on_a_platform_once_any_of_its_binaries_is_deployed()
     {
         long oldBinary = await _repository.GetOrCreatePackageIdAsync(Package("savings_2026.04.01_init", 'a'), CancellationToken.None);
-        await _repository.AddDeploymentAsync(oldBinary, "XGrid", CancellationToken.None);
+        await _repository.AddDeploymentAsync(oldBinary, "Azure", CancellationToken.None);
 
-        bool knownName = await _repository.IsNameDeployedAsync("savings_2026.04.01_init", "XGrid", CancellationToken.None);
-        bool otherName = await _repository.IsNameDeployedAsync("savings_2026.04.02_init", "XGrid", CancellationToken.None);
+        bool knownName = await _repository.IsNameDeployedAsync("savings_2026.04.01_init", "Azure", CancellationToken.None);
+        bool otherName = await _repository.IsNameDeployedAsync("savings_2026.04.02_init", "Azure", CancellationToken.None);
 
         Assert.Multiple(() =>
         {

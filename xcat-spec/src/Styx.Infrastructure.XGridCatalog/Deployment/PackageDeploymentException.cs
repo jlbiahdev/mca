@@ -1,4 +1,4 @@
-namespace Styx.XCat.Deployment;
+namespace Styx.Infrastructure.XGridCatalog.Deployment;
 
 /// <summary>Échec du déploiement d'un package sur une plateforme.</summary>
 public sealed class PackageDeploymentException : Exception

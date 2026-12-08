@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Styx.XCat\Styx.XCat.csproj" />
+    <ProjectReference Include="..\..\src\Styx.Infrastructure.XGridCatalog\Styx.Infrastructure.XGridCatalog.csproj" />
   </ItemGroup>
 
 </Project>

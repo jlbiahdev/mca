@@ -1,7 +1,7 @@
 using System.Text;
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Tests;
+namespace Styx.Infrastructure.XGridCatalog.Tests;
 
 [TestFixture]
 public sealed class PackageHashTests

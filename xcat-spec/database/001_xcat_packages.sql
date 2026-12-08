@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS package_deployment
 (
     id           BIGSERIAL   PRIMARY KEY,
     package_id   BIGINT      NOT NULL REFERENCES package_catalog (id),
-    platform     VARCHAR(20) NOT NULL,     -- 'XGrid', puis 'Symphony' avec T3
+    platform     VARCHAR(20) NOT NULL,     -- 'Azure', puis 'Symphony' avec T3
     deployed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT ux_package_deployment_package_platform UNIQUE (package_id, platform)
 );

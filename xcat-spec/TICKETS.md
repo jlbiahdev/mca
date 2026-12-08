@@ -18,29 +18,31 @@ Réécriture des tickets XCat-1 à XCat-5 (epic Jira MCA-550) en 4 tickets.
 ```
 xcat-spec/
 ├── database/001_xcat_packages.sql                 T4
-├── src/Styx.XCat/
+├── src/Styx.Infrastructure.XGridCatalog/
 │   ├── XCatOptions.cs                             T1, T2
 │   ├── XCatServiceCollectionExtensions.cs         T4 (enregistrement)
 │   ├── Packages/                                  T1
 │   │   ├── JobActivity.cs, PackageHash.cs, RunPackageResolver.cs
 │   │   └── PackageDefinition.cs, PackageType.cs, RunPackages.cs, PackageException.cs
+│   ├── Interfaces/                                T2, T4
+│   │   └── IPackageDeployer.cs, IPackageCatalog.cs
 │   ├── Deployment/                                T2
-│   │   └── IPackageDeployer.cs, XGridPackageDeployer.cs, PackageDeploymentException.cs
+│   │   └── XGridPackageDeployer.cs, PackageDeploymentException.cs
 │   ├── Catalog/                                   T4
-│   │   └── IPackageCatalog.cs, PackageCatalogRepository.cs, ModelJobPackages.cs
+│   │   └── PackageCatalogRepository.cs, ModelJobPackages.cs
 │   └── Publishing/PackagePublisher.cs             T4
-└── tests/Styx.XCat.Tests/
+└── tests/Styx.Infrastructure.XGridCatalog.Tests/
     ├── PackageHashTests.cs, RunPackageResolverTests.cs      T1
     ├── XGridPackageDeployerTests.cs                         T2
     └── PackagePublisherTests.cs                             T4
-└── tests/Styx.XCat.IntegrationTests/
+└── tests/Styx.Infrastructure.XGridCatalog.IntegrationTests/
     └── PackageCatalogRepositoryTests.cs                     T4 (intégration, hors build)
 ```
 
 - Stack : .NET 8, Dapper, Npgsql ; tests NUnit, NSubstitute, `System.IO.Abstractions.TestingHelpers`.
 - Les tests unitaires utilisent des chemins Windows : à exécuter sous Windows.
-- `Styx.XCat.Tests` (tests mockés) fait partie du build : tous ses tests tournent et le build échoue si l'un d'eux échoue.
-- `Styx.XCat.IntegrationTests` est exclu de la solution buildée (la machine de build n'a pas accès à la base) et se lance à la main sur une machine qui y a accès : base PostgreSQL jetable, chaîne de connexion dans `XCAT_TEST_DB` (base vidée à chaque test). Sans cette variable, les tests échouent avec un message explicite.
+- `Styx.Infrastructure.XGridCatalog.Tests` (tests mockés) fait partie du build : tous ses tests tournent et le build échoue si l'un d'eux échoue.
+- `Styx.Infrastructure.XGridCatalog.IntegrationTests` est exclu de la solution buildée (la machine de build n'a pas accès à la base) et se lance à la main sur une machine qui y a accès : base PostgreSQL jetable, chaîne de connexion dans `XCAT_TEST_DB` (base vidée à chaque test). Sans cette variable, les tests échouent avec un message explicite.
 - Code non compilé lors de sa rédaction (NuGet inaccessible depuis l'environnement de rédaction) : première étape du développeur, `dotnet build` puis `dotnet test`.
 
 ## Points à adapter au code existant
@@ -152,7 +154,7 @@ xcat-spec/
 1. T1 calcule les deux packages.
 2. Pour chaque package :
    - enregistrer le binaire dans le catalogue s'il est inconnu, puis relire son id ;
-   - pour chaque plateforme active (XGrid aujourd'hui, Symphony après T3), s'il n'existe aucune ligne `package_deployment` pour ce binaire et cette plateforme :
+   - pour chaque plateforme active (Azure aujourd'hui, Symphony après T3, toutes deux derrière XGrid), s'il n'existe aucune ligne `package_deployment` pour ce binaire et cette plateforme :
      - déployer le package, avec rattachement si ce nom n'a jamais été déployé sur cette plateforme ;
      - enregistrer la ligne de déploiement.
 3. Renseigner les deux ids sur le `model_job`.
@@ -164,7 +166,7 @@ xcat-spec/
 - Verrou PostgreSQL par nom de package (`pg_advisory_lock`) autour de la vérification, du déploiement et de l'enregistrement : deux soumissions simultanées du même package ne déploient pas en même temps.
 - En complément, les insertions utilisent `ON CONFLICT DO NOTHING` : un run n'échoue jamais sur une contrainte d'unicité.
 
-**Plateformes actives.** Ce sont les déployeurs enregistrés (`XCatServiceCollectionExtensions`) : XGrid aujourd'hui, T3 ajoutera Symphony.
+**Plateformes actives.** Ce sont les déployeurs enregistrés (`XCatServiceCollectionExtensions`) : Azure aujourd'hui, T3 ajoutera Symphony.
 
 **Modifications du code Styx existant**
 - `Styx.Domain/Models/ModelJob.cs` : ajouter `public long? ModelPackageId { get; set; }` et `public long? AggregatorPackageId { get; set; }`.

@@ -1,9 +1,9 @@
 using System.IO.Abstractions.TestingHelpers;
 using System.Net;
-using Styx.XCat.Deployment;
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Deployment;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Tests;
+namespace Styx.Infrastructure.XGridCatalog.Tests;
 
 [TestFixture]
 public sealed class XGridPackageDeployerTests

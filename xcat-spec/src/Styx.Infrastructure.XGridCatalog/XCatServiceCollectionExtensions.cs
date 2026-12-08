@@ -1,11 +1,12 @@
+using Styx.Infrastructure.XGridCatalog.Interfaces;
 using System.IO.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
-using Styx.XCat.Catalog;
-using Styx.XCat.Deployment;
-using Styx.XCat.Packages;
-using Styx.XCat.Publishing;
+using Styx.Infrastructure.XGridCatalog.Catalog;
+using Styx.Infrastructure.XGridCatalog.Deployment;
+using Styx.Infrastructure.XGridCatalog.Packages;
+using Styx.Infrastructure.XGridCatalog.Publishing;
 
-namespace Styx.XCat;
+namespace Styx.Infrastructure.XGridCatalog;
 
 public static class XCatServiceCollectionExtensions
 {

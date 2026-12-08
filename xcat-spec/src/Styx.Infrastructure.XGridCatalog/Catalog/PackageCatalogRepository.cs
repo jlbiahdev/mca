@@ -1,8 +1,9 @@
+using Styx.Infrastructure.XGridCatalog.Interfaces;
 using Dapper;
 using Npgsql;
-using Styx.XCat.Packages;
+using Styx.Infrastructure.XGridCatalog.Packages;
 
-namespace Styx.XCat.Catalog;
+namespace Styx.Infrastructure.XGridCatalog.Catalog;
 
 /// <summary>
 /// T4 — Catalogue des packages en base PostgreSQL.

@@ -1,4 +1,4 @@
-namespace Styx.XCat.Catalog;
+namespace Styx.Infrastructure.XGridCatalog.Catalog;
 
 /// <summary>Packages utilisés par un run, pour la traçabilité.</summary>
 public sealed class ModelJobPackages

@@ -1,4 +1,4 @@
-namespace Styx.XCat;
+namespace Styx.Infrastructure.XGridCatalog;
 
 /// <summary>Configuration de la fonctionnalité (section "XCat" de appsettings.json).</summary>
 public sealed class XCatOptions

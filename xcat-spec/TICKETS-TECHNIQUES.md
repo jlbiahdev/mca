@@ -4,7 +4,9 @@ Complètent les tickets fonctionnels (`TICKETS.md`), qui portent les règles. Ch
 
 Assembly : `Styx.Infrastructure.XGridCatalog`, notée `XGC` ci-dessous. Tests : `XGC.Tests` (dans le build), `XGC.IntegrationTests` (hors build, lancé à la main).
 
-Les fichiers de référence sont dans `xcat-spec/` ; leur namespace `Styx.XCat` devient `Styx.Infrastructure.XGridCatalog`.
+Les fichiers de référence sont dans `xcat-spec/`, déjà sous ce nom et avec les interfaces dans `Interfaces/`.
+
+XGrid est la façade devant Azure et Symphony : la plateforme enregistrée dans `package_deployment.platform` est la cible derrière XGrid (`Azure`, puis `Symphony` avec T3).
 
 ## Où mettre les interfaces
 
@@ -43,7 +45,7 @@ Exception : si le code de soumission est dans une couche qui ne peut pas référ
 |---|---|---|
 | `Interfaces/` | `IPackageDeployer.cs` | `string Platform { get; }`, `Task DeployAsync(PackageDefinition, bool isFirstDeploymentOfName, CancellationToken)` |
 | `Deployment/` | `PackageDeploymentException.cs` | Exception de ce ticket |
-| `Deployment/` | `XGridPackageDeployer.cs` | `XGridPackageDeployer(HttpClient, IFileSystem, XCatOptions)`, constante `PlatformName = "XGrid"` |
+| `Deployment/` | `XGridPackageDeployer.cs` | `XGridPackageDeployer(HttpClient, IFileSystem, XCatOptions)`, constante `PlatformName = "Azure"` (déploiement sur Azure via l'API XGrid) |
 | racine | `XCatOptions.cs` | Ajout de `XGridOptions` : `BaseUrl`, `Environment`, `ClientId`, `Email`, `ModelServices`, `AggregatorServices`, `TimeoutSeconds` |
 
 **Préalable** : réponses de l'équipe XGrid aux 7 questions (ticket fonctionnel T2).

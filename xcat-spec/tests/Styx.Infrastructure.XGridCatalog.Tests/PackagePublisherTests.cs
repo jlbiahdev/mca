@@ -1,11 +1,12 @@
+using Styx.Infrastructure.XGridCatalog.Interfaces;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
-using Styx.XCat.Catalog;
-using Styx.XCat.Deployment;
-using Styx.XCat.Packages;
-using Styx.XCat.Publishing;
+using Styx.Infrastructure.XGridCatalog.Catalog;
+using Styx.Infrastructure.XGridCatalog.Deployment;
+using Styx.Infrastructure.XGridCatalog.Packages;
+using Styx.Infrastructure.XGridCatalog.Publishing;
 
-namespace Styx.XCat.Tests;
+namespace Styx.Infrastructure.XGridCatalog.Tests;
 
 [TestFixture]
 public sealed class PackagePublisherTests
@@ -34,7 +35,7 @@ public sealed class PackagePublisherTests
         _catalog.GetOrCreatePackageIdAsync(Aggregator, Arg.Any<CancellationToken>()).Returns(AggregatorPackageId);
 
         _xgrid = Substitute.For<IPackageDeployer>();
-        _xgrid.Platform.Returns("XGrid");
+        _xgrid.Platform.Returns("Azure");
 
         _publisher = new PackagePublisher(_catalog, [_xgrid]);
     }
@@ -42,7 +43,7 @@ public sealed class PackagePublisherTests
     [Test]
     public async Task Unchanged_binaries_are_not_deployed()
     {
-        _catalog.IsDeployedAsync(Arg.Any<long>(), "XGrid", Arg.Any<CancellationToken>()).Returns(true);
+        _catalog.IsDeployedAsync(Arg.Any<long>(), "Azure", Arg.Any<CancellationToken>()).Returns(true);
 
         await Publish();
 
@@ -53,9 +54,9 @@ public sealed class PackagePublisherTests
     [Test]
     public async Task New_binary_of_a_known_name_is_uploaded_without_linking()
     {
-        _catalog.IsDeployedAsync(ModelPackageId, "XGrid", Arg.Any<CancellationToken>()).Returns(false);
-        _catalog.IsDeployedAsync(AggregatorPackageId, "XGrid", Arg.Any<CancellationToken>()).Returns(true);
-        _catalog.IsNameDeployedAsync(Model.Name, "XGrid", Arg.Any<CancellationToken>()).Returns(true);
+        _catalog.IsDeployedAsync(ModelPackageId, "Azure", Arg.Any<CancellationToken>()).Returns(false);
+        _catalog.IsDeployedAsync(AggregatorPackageId, "Azure", Arg.Any<CancellationToken>()).Returns(true);
+        _catalog.IsNameDeployedAsync(Model.Name, "Azure", Arg.Any<CancellationToken>()).Returns(true);
 
         await Publish();
 
@@ -66,8 +67,8 @@ public sealed class PackagePublisherTests
     [Test]
     public async Task New_name_is_uploaded_and_linked()
     {
-        _catalog.IsDeployedAsync(Arg.Any<long>(), "XGrid", Arg.Any<CancellationToken>()).Returns(false);
-        _catalog.IsNameDeployedAsync(Arg.Any<string>(), "XGrid", Arg.Any<CancellationToken>()).Returns(false);
+        _catalog.IsDeployedAsync(Arg.Any<long>(), "Azure", Arg.Any<CancellationToken>()).Returns(false);
+        _catalog.IsNameDeployedAsync(Arg.Any<string>(), "Azure", Arg.Any<CancellationToken>()).Returns(false);
 
         await Publish();
 
@@ -78,15 +79,15 @@ public sealed class PackagePublisherTests
     [Test]
     public async Task Deployment_is_recorded_after_the_deployer_succeeds()
     {
-        _catalog.IsDeployedAsync(ModelPackageId, "XGrid", Arg.Any<CancellationToken>()).Returns(false);
-        _catalog.IsDeployedAsync(AggregatorPackageId, "XGrid", Arg.Any<CancellationToken>()).Returns(true);
+        _catalog.IsDeployedAsync(ModelPackageId, "Azure", Arg.Any<CancellationToken>()).Returns(false);
+        _catalog.IsDeployedAsync(AggregatorPackageId, "Azure", Arg.Any<CancellationToken>()).Returns(true);
 
         await Publish();
 
         Received.InOrder(() =>
         {
             _xgrid.DeployAsync(Model, Arg.Any<bool>(), Arg.Any<CancellationToken>());
-            _catalog.AddDeploymentAsync(ModelPackageId, "XGrid", Arg.Any<CancellationToken>());
+            _catalog.AddDeploymentAsync(ModelPackageId, "Azure", Arg.Any<CancellationToken>());
             _catalog.SetModelJobPackagesAsync(ModelJobId, ModelPackageId, AggregatorPackageId, Arg.Any<CancellationToken>());
         });
     }
@@ -94,7 +95,7 @@ public sealed class PackagePublisherTests
     [Test]
     public async Task Each_package_is_published_under_its_name_lock()
     {
-        _catalog.IsDeployedAsync(Arg.Any<long>(), "XGrid", Arg.Any<CancellationToken>()).Returns(true);
+        _catalog.IsDeployedAsync(Arg.Any<long>(), "Azure", Arg.Any<CancellationToken>()).Returns(true);
 
         await Publish();
 
@@ -105,7 +106,7 @@ public sealed class PackagePublisherTests
     [Test]
     public async Task XGrid_failure_records_nothing_and_does_not_attach_packages_to_the_run()
     {
-        _catalog.IsDeployedAsync(Arg.Any<long>(), "XGrid", Arg.Any<CancellationToken>()).Returns(false);
+        _catalog.IsDeployedAsync(Arg.Any<long>(), "Azure", Arg.Any<CancellationToken>()).Returns(false);
         _xgrid.DeployAsync(Model, Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .ThrowsAsync(new PackageDeploymentException("XGrid a refusé la demande"));
 
@@ -121,7 +122,7 @@ public sealed class PackagePublisherTests
         var symphony = Substitute.For<IPackageDeployer>();
         symphony.Platform.Returns("Symphony");
         var publisher = new PackagePublisher(_catalog, [_xgrid, symphony]);
-        _catalog.IsDeployedAsync(Arg.Any<long>(), "XGrid", Arg.Any<CancellationToken>()).Returns(true);
+        _catalog.IsDeployedAsync(Arg.Any<long>(), "Azure", Arg.Any<CancellationToken>()).Returns(true);
         _catalog.IsDeployedAsync(Arg.Any<long>(), "Symphony", Arg.Any<CancellationToken>()).Returns(false);
 
         await publisher.PublishAsync(ModelJobId, new RunPackages(Model, Aggregator), CancellationToken.None);

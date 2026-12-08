@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace Styx.XCat.Packages;
+namespace Styx.Infrastructure.XGridCatalog.Packages;
 
 /// <summary>Empreinte d'un zip : SHA256 en hexadécimal minuscule.</summary>
 public static class PackageHash
