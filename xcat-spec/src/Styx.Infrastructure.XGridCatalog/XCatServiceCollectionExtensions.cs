@@ -14,15 +14,15 @@ public static class XCatServiceCollectionExtensions
     /// T3 — Catalogue, construction des packages et publication. Dans le Program.cs du runner :
     /// <code>
     /// var xcatOptions = configuration.GetSection("XCat").Get&lt;XCatOptions&gt;() ?? new XCatOptions();
-    /// services.AddXCat(connectionString, xcatOptions);
+    /// services.AddXCat(xcatOptions);
     /// </code>
-    /// IFileManager doit être enregistré dans le conteneur (implémentation existante de Styx).
+    /// IFileManager et SqlConnectionFactory (Styx.Infrastructure.Factories) doivent être enregistrés dans le conteneur.
     /// Sans déployeur enregistré (T3), PublishAsync enregistre le catalogue et la traçabilité sans rien déployer.
     /// </summary>
-    public static IServiceCollection AddXCat(this IServiceCollection services, string connectionString, XCatOptions options)
+    public static IServiceCollection AddXCat(this IServiceCollection services, XCatOptions options)
     {
         services.AddSingleton(options);
-        services.AddSingleton<IPackageCatalog>(new PackageCatalogRepository(connectionString));
+        services.AddSingleton<IPackageCatalog, PackageCatalogRepository>();
         services.AddSingleton(sp => new RunPackagesFactory(sp.GetRequiredService<IFileManager>()));
         services.AddSingleton<PackagePublisher>();
         return services;

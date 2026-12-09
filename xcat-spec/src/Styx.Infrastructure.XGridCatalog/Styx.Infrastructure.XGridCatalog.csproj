@@ -13,8 +13,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- IFileManager. Chemin à adapter à l'arborescence de la solution. -->
+    <!-- IFileManager et SqlConnectionFactory. Chemins à adapter à l'arborescence de la solution. -->
     <ProjectReference Include="..\Styx.Domain\Styx.Domain.csproj" />
+    <ProjectReference Include="..\Styx.Infrastructure\Styx.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

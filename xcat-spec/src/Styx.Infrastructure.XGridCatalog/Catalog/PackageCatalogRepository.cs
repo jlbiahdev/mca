@@ -1,27 +1,22 @@
 using Styx.Infrastructure.XGridCatalog.Interfaces;
 using Dapper;
-using Npgsql;
+using System.Data.Common;
+using Styx.Infrastructure.Factories;
 using Styx.Infrastructure.XGridCatalog.Packages;
 
 namespace Styx.Infrastructure.XGridCatalog.Catalog;
 
 /// <summary>
-/// T4 — Catalogue des packages en base PostgreSQL.
-/// Même style que les repositories Styx : chaîne de connexion, une connexion par méthode, Dapper.
+/// T3 — Catalogue des packages en base PostgreSQL.
+/// Même style que XgridSettingsRepository (Styx.Infrastructure) : SqlConnectionFactory, Dapper, CommandDefinition.
 /// </summary>
-public sealed class PackageCatalogRepository : IPackageCatalog
+public sealed class PackageCatalogRepository(SqlConnectionFactory connectionFactory) : IPackageCatalog
 {
-    private readonly string _connectionString;
-
-    public PackageCatalogRepository(string connectionString)
-    {
-        _connectionString = connectionString;
-    }
 
     public async Task<IAsyncDisposable> LockPackageNameAsync(string packageName, CancellationToken cancellationToken)
     {
         // Verrou de session : il vit tant que cette connexion reste ouverte.
-        var conn = new NpgsqlConnection(_connectionString);
+        DbConnection conn = connectionFactory.CreateConnection();
         try
         {
             await conn.OpenAsync(cancellationToken);
@@ -40,7 +35,7 @@ public sealed class PackageCatalogRepository : IPackageCatalog
 
     public async Task<long> GetOrCreatePackageIdAsync(PackageDefinition package, CancellationToken cancellationToken)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
+        await using var conn = connectionFactory.CreateConnection();
 
         await conn.ExecuteAsync(new CommandDefinition(
             @"INSERT INTO package_catalog (package_name, package_type, package_hash, source_path)
@@ -57,7 +52,7 @@ public sealed class PackageCatalogRepository : IPackageCatalog
 
     public async Task<bool> IsDeployedAsync(long packageId, string platform, CancellationToken cancellationToken)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
+        await using var conn = connectionFactory.CreateConnection();
         return await conn.ExecuteScalarAsync<bool>(new CommandDefinition(
             @"SELECT EXISTS (SELECT 1 FROM package_deployment
                              WHERE package_id = @packageId AND platform = @platform)",
@@ -67,7 +62,7 @@ public sealed class PackageCatalogRepository : IPackageCatalog
 
     public async Task<bool> IsNameDeployedAsync(string packageName, string platform, CancellationToken cancellationToken)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
+        await using var conn = connectionFactory.CreateConnection();
         return await conn.ExecuteScalarAsync<bool>(new CommandDefinition(
             @"SELECT EXISTS (SELECT 1 FROM package_deployment d
                              JOIN package_catalog c ON c.id = d.package_id
@@ -78,7 +73,7 @@ public sealed class PackageCatalogRepository : IPackageCatalog
 
     public async Task AddDeploymentAsync(long packageId, string platform, CancellationToken cancellationToken)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
+        await using var conn = connectionFactory.CreateConnection();
         await conn.ExecuteAsync(new CommandDefinition(
             @"INSERT INTO package_deployment (package_id, platform)
               VALUES (@packageId, @platform)
@@ -90,7 +85,7 @@ public sealed class PackageCatalogRepository : IPackageCatalog
     public async Task SetModelJobPackagesAsync(
         long modelJobId, long modelPackageId, long aggregatorPackageId, CancellationToken cancellationToken)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
+        await using var conn = connectionFactory.CreateConnection();
         int updated = await conn.ExecuteAsync(new CommandDefinition(
             @"UPDATE model_job
               SET model_package_id = @modelPackageId,
@@ -108,7 +103,7 @@ public sealed class PackageCatalogRepository : IPackageCatalog
     /// <summary>Traçabilité : packages et empreintes utilisés par un run.</summary>
     public async Task<ModelJobPackages?> GetModelJobPackagesAsync(long modelJobId, CancellationToken cancellationToken)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
+        await using var conn = connectionFactory.CreateConnection();
         return await conn.QuerySingleOrDefaultAsync<ModelJobPackages>(new CommandDefinition(
             @"SELECT mj.id           AS ModelJobId,
                      mp.package_name AS ModelPackageName,
@@ -125,10 +120,10 @@ public sealed class PackageCatalogRepository : IPackageCatalog
 
     private sealed class PackageNameLock : IAsyncDisposable
     {
-        private readonly NpgsqlConnection _conn;
+        private readonly DbConnection _conn;
         private readonly string _packageName;
 
-        public PackageNameLock(NpgsqlConnection conn, string packageName)
+        public PackageNameLock(DbConnection conn, string packageName)
         {
             _conn = conn;
             _packageName = packageName;

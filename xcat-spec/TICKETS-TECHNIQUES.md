@@ -156,12 +156,12 @@ Préalables : BUG, TS2 et TS3.
 | `Packages/` | `PackageType`, `PackageDefinition`, `RunPackages`, `PackageHash` |
 | `Packages/` | `RunPackagesFactory` (nouveau) : `Create(modelSessionType, modelZip, aggSessionType, aggZip)`, vérifie les zips (`FileExists`) et calcule les empreintes (`OpenRead`) |
 | `Interfaces/` | `IPackageCatalog`, `IPackageDeployer` |
-| `Catalog/` | `PackageCatalogRepository`, `ModelJobPackages` |
+| `Catalog/` | `PackageCatalogRepository` (style `XgridSettingsRepository` : `SqlConnectionFactory`, interface `IPackageCatalog`), `ModelJobPackages` |
 | `Publishing/` | `PackagePublisher` |
 | racine | `XCatOptions` (`Enabled`, `false` par défaut), `XCatServiceCollectionExtensions` |
 
 **Runner (`Program.cs`)**
-- `ConfigureServices` : `AddXCat(connectionString, options)`.
+- `ConfigureServices` : `AddXCat(options)` ; `SqlConnectionFactory` de `Styx.Infrastructure.Factories` et `IFileManager` doivent être enregistrés (le premier est aussi nécessaire à TS3).
 - Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(…)` avec les SessionType et les chemins lus dans `model_job_xgrid_settings` (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
 - Toute exception remonte ; le BUG corrigé fait passer le run à `Failed`.
 

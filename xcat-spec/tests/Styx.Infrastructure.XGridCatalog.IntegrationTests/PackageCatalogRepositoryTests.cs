@@ -1,3 +1,4 @@
+using Styx.Infrastructure.Factories;
 using Dapper;
 using Npgsql;
 using Styx.Infrastructure.XGridCatalog.Catalog;
@@ -37,7 +38,7 @@ public sealed class PackageCatalogRepositoryTests
         await using var conn = new NpgsqlConnection(_connectionString);
         await conn.ExecuteAsync("TRUNCATE package_deployment, package_catalog, model_job RESTART IDENTITY CASCADE");
         await conn.ExecuteAsync("INSERT INTO model_job (id) VALUES (1001), (1002)");
-        _repository = new PackageCatalogRepository(_connectionString);
+        _repository = new PackageCatalogRepository(new SqlConnectionFactory(_connectionString));
     }
 
     [Test]
