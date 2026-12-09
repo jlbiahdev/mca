@@ -4,34 +4,22 @@ Extraits à reporter dans le code existant (runner et API). Les classes nouvelle
 
 ## BUG — Run bloqué quand le runner échoue hors des jobs de run
 
-### Runner, `Repositories/JobRepository.cs`
+### HpcLite.Domain, nouveau `Repositories/ModelJobStateRepository.cs`
 
-Même règle que `ModelJobRepository.FailDataJobsAsync` du scheduler, dans le style du runner :
+Voir `../hpclite-domain/Repositories/ModelJobStateRepository.cs` : `FailDataJobsAsync` et `ClearRunnerAsync`, une seule fois pour le scheduler et le runner.
+Si `Styx.Application.HpcLite.Domain` ne référence pas encore `Styx.Common` (pour `DatabaseException`), ajouter la référence.
 
-```csharp
-/// <summary>Passe à Failed les data_job non terminés d'un model_job (même règle que le scheduler).</summary>
-public async Task FailDataJobsAsync(long modelJobId)
-{
-    try
-    {
-        await using var conn = connectionFactory.CreateConnection();
-        await conn.ExecuteAsync(
-            @"UPDATE public.data_job SET state='Failed', change_date_time=NOW()
-              WHERE parent_model_id=@modelJobId
-              AND state NOT IN ('Finished','Failed','Canceled')",
-            new { modelJobId });
-    }
-    catch (Exception x)
-    {
-        throw new DatabaseException(x);
-    }
-}
-```
+### Suppression des doublons
+
+- Scheduler, `ModelJobRepository` : supprimer `FailDataJobsAsync` et `ClearRunnerAsync` ; `WatchdogService` et les autres appelants utilisent `ModelJobStateRepository`.
+- Runner, `JobRepository` : supprimer `ClearRunnerAsync` ; les appelants utilisent `ModelJobStateRepository`.
+- Enregistrer `ModelJobStateRepository` (singleton) dans le scheduler et dans le runner. Le scheduler doit alors disposer d'un `SqlConnectionFactory` construit sur `StyxConnection`, comme le runner.
 
 ### Runner, `Program.cs`
 
 ```csharp
 // Avant « 2) Storage »
+var modelJobStateRepo = host.Services.GetRequiredService<ModelJobStateRepository>();
 Exception? concurrentStorageError = null;
 
 // Région 6 : l'erreur n'est plus masquée en Debug
@@ -50,7 +38,7 @@ catch (Exception x)
 {
     logger.Error(x, "An error occurred in the Runner");
     await RunFailureHandler.MarkRunFailedAsync(
-        () => modelJobRepo.FailDataJobsAsync(modelJobId),
+        () => modelJobStateRepo.FailDataJobsAsync(modelJobId),
         ex => logger.Error(ex, "Unable to mark model_job {ModelJobId} as failed", modelJobId));
 }
 ```

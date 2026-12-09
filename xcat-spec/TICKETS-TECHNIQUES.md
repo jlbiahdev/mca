@@ -7,6 +7,7 @@ Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests 
 ## Ordre de livraison
 
 1. **BUG** — un run reste bloqué quand le runner échoue hors des jobs de run.
+   - **REFACTO** (backlog, sans dépendance) — infrastructure HpcLite séparée du domaine.
 2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`.
 3. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
 
@@ -53,7 +54,8 @@ Cas aggravant (région 6, `ConcurrentStorageAndRun`) : une erreur du stockage co
 ### Attendu
 
 - Dans le `catch` du bloc principal, avant le `finally` : les `data_job` non terminés du `model_job` passent à `Failed` (même règle que `ModelJobRepository.FailDataJobsAsync` du scheduler ; l'état du run ne dépend que des `data_job`). Les états terminaux (`Finished`, `Failed`, `Canceled`) ne changent pas. Le message de l'exception est journalisé (`data_job` n'a pas de colonne pour lui).
-- Nouvelle méthode `JobRepository.FailDataJobsAsync` côté runner, et `RunFailureHandler.MarkRunFailedAsync` pour l'appel (voir `runner/`).
+- Nouveau `ModelJobStateRepository` dans `Styx.Application.HpcLite.Domain`, à côté de `SqlConnectionFactory`, qui reçoit `FailDataJobsAsync` et `ClearRunnerAsync`, aujourd'hui en double dans le `ModelJobRepository` du scheduler et le `JobRepository` du runner ; les deux copies sont supprimées. Le runner l'appelle via `RunFailureHandler.MarkRunFailedAsync` (voir `runner/` et `hpclite-domain/`).
+- Choix assumé : un repository dans le projet de domaine, comme `SqlConnectionFactory` aujourd'hui. Le ticket REFACTO rétablira la séparation.
 - Région 6 : l'erreur est journalisée en `Error`, puis relancée après la fermeture de la session de storage ; elle fait échouer le run de la même façon.
 - Si la mise en échec échoue elle-même : journalisation en `Error`, et le runner est désenregistré quoi qu'il arrive.
 
@@ -71,6 +73,27 @@ Cas aggravant (région 6, `ConcurrentStorageAndRun`) : une erreur du stockage co
 Code de référence : `runner/Services/RunFailureHandler.cs`, `runner/tests/RunFailureHandlerTests.cs`, extraits dans `runner/MODIFICATIONS.md`.
 
 Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings.json` illisible).
+
+---
+
+## REFACTO (backlog) — Infrastructure HpcLite séparée du domaine
+
+### Constat
+
+`Styx.Application.HpcLite.Domain`, partagé par tous les projets HpcLite, contient de l'accès aux données : `SqlConnectionFactory` et, depuis le BUG, `ModelJobStateRepository`. Le domaine dépend donc de Dapper et Npgsql. Chaque projet HpcLite garde par ailleurs ses propres repositories, avec des requêtes qui se recoupent.
+
+### Attendu
+
+- Nouveau projet `Styx.Application.HpcLite.Infrastructure`, référencé par le scheduler, l'agent si besoin, et le runner.
+- Y déplacer `SqlConnectionFactory`, `ModelJobStateRepository` et les autres requêtes partagées entre scheduler et runner.
+- `Styx.Application.HpcLite.Domain` ne contient plus que des modèles et des interfaces, sans dépendance à Dapper ni Npgsql.
+- Aucun changement de comportement.
+
+### Critères d'acceptation
+
+- [ ] `Styx.Application.HpcLite.Domain` ne référence plus Dapper ni Npgsql.
+- [ ] Aucune requête SQL en double entre scheduler et runner.
+- [ ] Build et tests verts ; scheduler, agent et runner fonctionnent comme avant.
 
 ---
 
