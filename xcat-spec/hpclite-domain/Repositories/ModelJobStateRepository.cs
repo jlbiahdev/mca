@@ -35,4 +35,21 @@ public class ModelJobStateRepository(SqlConnectionFactory connectionFactory)
             throw new DatabaseException(x);
         }
     }
+
+    public async Task RequeueRunningDataJobsAsync(long modelJobId)
+    {
+        try
+        {
+            await using var conn = connectionFactory.CreateConnection();
+            await conn.ExecuteAsync(
+                @"UPDATE data_job SET state='Queued', change_date_time=NOW()
+                  WHERE parent_model_id=@modelJobId
+                  AND state='Running'",
+                new { modelJobId });
+        }
+        catch (Exception x)
+        {
+            throw new DatabaseException(x);
+        }
+    }
 }

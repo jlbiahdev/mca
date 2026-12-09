@@ -2,18 +2,29 @@
 
 Extraits à reporter dans le code existant (runner et API). Les classes nouvelles sont dans `Services/` et `tests/`.
 
-## BUG — Run bloqué quand le runner échoue hors des jobs de run
+## BUG — Erreur du runner hors des jobs de run
 
-### HpcLite.Domain, nouveau `Repositories/ModelJobStateRepository.cs`
+Règle : une erreur liée au run fait passer le run à `Failed` ; une erreur système remet le run en file (un autre runner le reprend).
 
-Voir `../hpclite-domain/Repositories/ModelJobStateRepository.cs` : `FailDataJobsAsync` et `ClearRunnerAsync`, une seule fois pour le scheduler et le runner.
-Si `Styx.Application.HpcLite.Domain` ne référence pas encore `Styx.Common` (pour `DatabaseException`), ajouter la référence.
+### Nouvelles classes
+
+- `hpclite-domain/Exceptions/RunFailedException.cs` : erreur liée au run. Toute autre exception est une erreur système.
+- `hpclite-domain/Repositories/ModelJobStateRepository.cs` : `FailDataJobsAsync`, `RequeueRunningDataJobsAsync` et `ClearRunnerAsync`, partagés par le scheduler et le runner.
+- `runner/Services/RunStateHandler.cs` : exécute la mise à jour d'état sans jamais lever (l'erreur est journalisée), pour que le désenregistrement ait toujours lieu. Classe séparée de `Program.cs` pour être testable (`runner/tests/RunStateHandlerTests.cs`).
+
+Si `Styx.Application.HpcLite.Domain` ne référence pas encore `Styx.Common` (pour `DatabaseException`), ajouter la référence ; Dapper aussi s'il n'y est pas.
 
 ### Suppression des doublons
 
 - Scheduler, `ModelJobRepository` : supprimer `FailDataJobsAsync` et `ClearRunnerAsync` ; `WatchdogService` et les autres appelants utilisent `ModelJobStateRepository`.
-- Runner, `JobRepository` : supprimer `ClearRunnerAsync` ; les appelants utilisent `ModelJobStateRepository`.
+- Runner, `JobRepository` : supprimer `ClearRunnerAsync` ; `RunnerRegistrationService` utilise `ModelJobStateRepository`.
 - Enregistrer `ModelJobStateRepository` (singleton) dans le scheduler et dans le runner. Le scheduler doit alors disposer d'un `SqlConnectionFactory` construit sur `StyxConnection`, comme le runner.
+
+### Erreurs liées au run : lever `RunFailedException`
+
+- `JobGraphOrchestrator.ValidateNoCycle` : `throw new RunFailedException("Cycle détecté dans les dépendances.")` au lieu de `InvalidOperationException`.
+- Les autres contrôles qui relèvent du run (entrée sélectionnée introuvable, par exemple) font de même.
+- XCat T3 : dans la région « 1 bis) Packages », un zip ou un paramètre manquant (`FileNotFoundException`, `ArgumentException` levées par `RunPackagesFactory`) est relancé en `RunFailedException`.
 
 ### Runner, `Program.cs`
 
@@ -33,13 +44,21 @@ catch (Exception ex)
 if (concurrentStorageError is not null)
     ExceptionDispatchInfo.Throw(concurrentStorageError);
 
-// catch principal
+// Erreur liée au run : le run échoue
+catch (RunFailedException x)
+{
+    logger.Error(x, "Run failed");
+    await RunStateHandler.TryUpdateAsync(
+        () => modelJobStateRepo.FailDataJobsAsync(modelJobId),
+        ex => logger.Error(ex, "Unable to mark model_job {ModelJobId} as failed", modelJobId));
+}
+// Erreur système : le run est remis en file (le finally détache ensuite le runner)
 catch (Exception x)
 {
     logger.Error(x, "An error occurred in the Runner");
-    await RunFailureHandler.MarkRunFailedAsync(
-        () => modelJobStateRepo.FailDataJobsAsync(modelJobId),
-        ex => logger.Error(ex, "Unable to mark model_job {ModelJobId} as failed", modelJobId));
+    await RunStateHandler.TryUpdateAsync(
+        () => modelJobStateRepo.RequeueRunningDataJobsAsync(modelJobId),
+        ex => logger.Error(ex, "Unable to requeue model_job {ModelJobId}", modelJobId));
 }
 ```
 

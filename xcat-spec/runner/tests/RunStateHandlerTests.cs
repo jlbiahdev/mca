@@ -3,14 +3,14 @@ using Styx.Application.HpcLite.Runner.Services;
 namespace Styx.Application.HpcLite.Runner.Tests;
 
 [TestFixture]
-public sealed class RunFailureHandlerTests
+public sealed class RunStateHandlerTests
 {
     [Test]
-    public async Task MarkRunFailed_calls_failDataJobs()
+    public async Task TryUpdate_calls_updateState()
     {
         var called = false;
 
-        await RunFailureHandler.MarkRunFailedAsync(
+        await RunStateHandler.TryUpdateAsync(
             () => { called = true; return Task.CompletedTask; },
             _ => { });
 
@@ -18,11 +18,11 @@ public sealed class RunFailureHandlerTests
     }
 
     [Test]
-    public async Task MarkRunFailed_logs_and_does_not_throw_when_failDataJobs_fails()
+    public async Task TryUpdate_logs_and_does_not_throw_when_updateState_fails()
     {
         Exception? logged = null;
 
-        await RunFailureHandler.MarkRunFailedAsync(
+        await RunStateHandler.TryUpdateAsync(
             () => throw new InvalidOperationException("db"),
             ex => logged = ex);
 

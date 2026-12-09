@@ -7,6 +7,7 @@ Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests 
 ## Ordre de livraison
 
 1. **BUG** — un run reste bloqué quand le runner échoue hors des jobs de run.
+   - **LIMITE** (backlog, après le BUG) — nombre maximal de remises en file.
    - **REFACTO** (backlog, sans dépendance) — infrastructure HpcLite séparée du domaine.
 2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`.
 3. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
@@ -30,49 +31,68 @@ Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 ba
 
 ---
 
-## BUG — Un run reste bloqué quand le runner échoue hors des jobs de run
+## BUG — Erreur du runner hors des jobs de run : run bloqué ou relancé sans fin
+
+### Règle
+
+- Une erreur **liée au run** (données, configuration du job) fait passer le run à `Failed`.
+- Une erreur **système** (base, réseau, XGrid indisponible, plantage) remet le run en file : un autre runner le reprend.
 
 ### Constat
 
-Dans `Styx.Application.HpcLite.Runner/Program.cs`, toute exception levée dans le bloc principal (de « Data Initialization » à « Storage session close ») tombe dans `catch (Exception x)`, qui se contente de journaliser. Le `finally` arrête ensuite le heartbeat et remet le runner à `idle`. Aucun `data_job` ni aucune `data_task` du `model_job` ne passe en `Failed`.
+Dans `Styx.Application.HpcLite.Runner/Program.cs`, toute exception du bloc principal tombe dans un seul `catch (Exception x)` qui journalise ; le `finally` désenregistre le runner et `ClearRunnerAsync` vide `model_job.runner_id`. Le scheduler reprend les `model_job` sans runner qui ont des `data_job` en `Queued` (`GetPendingModelJobIdsAsync`). Conséquences :
 
-Conséquences :
-- l'état du `model_job`, calculé à partir de ses `data_job`, n'atteint jamais un état terminal ;
-- le `WatchdogService` ne détecte rien, puisque le runner s'est désenregistré proprement ;
-- l'utilisateur voit le run « en cours » indéfiniment.
-
-Erreurs concernées : `ValidateNoCycle`, `InitPlaceHoldersForAllDataAsync`, `StoreAllAsync` en mode séquentiel, ouverture de session XGrid, et bientôt le déploiement des packages. Les échecs propres à un job de run sont déjà gérés par `RunJobService.FailJobAsync`.
-
-Cas aggravant (région 6, `ConcurrentStorageAndRun`) : une erreur du stockage concurrent est journalisée en `Debug` seulement ; le run se termine comme s'il avait réussi.
-
-### Reproduction
-
-1. Lancer un run dont le stockage échoue (par exemple, `InputRootPath` inaccessible).
-2. Journal du runner : « An error occurred in the Runner », puis « status reset to idle ».
-3. En base : les `data_job` ne sont pas en `Failed`, le run n'est jamais terminé.
+- **Erreur liée au run** (cycle dans les dépendances, entrée introuvable, bientôt package introuvable) : les `data_job` restent en `Queued`, le run est redistribué, échoue de la même façon, sans fin. Il ne passe jamais à `Failed`.
+- **Erreur système après le démarrage de certains jobs** : les `data_job` en `Running` le restent ; le run n'est plus repris par le scheduler et reste bloqué.
+- Région 6 (`ConcurrentStorageAndRun`) : l'erreur du stockage concurrent est journalisée en `Debug` seulement.
 
 ### Attendu
 
-- Dans le `catch` du bloc principal, avant le `finally` : les `data_job` non terminés du `model_job` passent à `Failed` (même règle que `ModelJobRepository.FailDataJobsAsync` du scheduler ; l'état du run ne dépend que des `data_job`). Les états terminaux (`Finished`, `Failed`, `Canceled`) ne changent pas. Le message de l'exception est journalisé (`data_job` n'a pas de colonne pour lui).
-- Nouveau `ModelJobStateRepository` dans `Styx.Application.HpcLite.Domain`, à côté de `SqlConnectionFactory`, qui reçoit `FailDataJobsAsync` et `ClearRunnerAsync`, aujourd'hui en double dans le `ModelJobRepository` du scheduler et le `JobRepository` du runner ; les deux copies sont supprimées. Le runner l'appelle via `RunFailureHandler.MarkRunFailedAsync` (voir `runner/` et `hpclite-domain/`).
-- Choix assumé : un repository dans le projet de domaine, comme `SqlConnectionFactory` aujourd'hui. Le ticket REFACTO rétablira la séparation.
-- Région 6 : l'erreur est journalisée en `Error`, puis relancée après la fermeture de la session de storage ; elle fait échouer le run de la même façon.
-- Si la mise en échec échoue elle-même : journalisation en `Error`, et le runner est désenregistré quoi qu'il arrive.
+- Nouvelle exception `RunFailedException` (HpcLite.Domain) pour les erreurs liées au run ; `ValidateNoCycle` et les autres contrôles du run la lèvent.
+- `catch (RunFailedException)` : `FailDataJobsAsync` (data_job non terminés à `Failed`) ; le run n'est pas repris.
+- `catch (Exception)` : `RequeueRunningDataJobsAsync` (data_job `Running` repassés à `Queued`) ; le `finally` détache ensuite le runner et le scheduler reprend le run.
+- La mise à jour d'état ne lève jamais (`RunStateHandler`) : le désenregistrement a toujours lieu.
+- Région 6 : l'erreur est journalisée en `Error` et relancée après la fermeture de la session de storage ; elle suit la même règle.
+- `FailDataJobsAsync`, `RequeueRunningDataJobsAsync` et `ClearRunnerAsync` sont regroupées dans `ModelJobStateRepository` (HpcLite.Domain, à côté de `SqlConnectionFactory`) ; les copies du scheduler et du runner sont supprimées. Choix assumé (repository dans le domaine), repris par le ticket REFACTO.
 
 ### Critères d'acceptation
 
-- [ ] Une exception levée avant `SubmitJobsAsync` laisse le `model_job` à `Failed` ; le message est dans le journal du runner.
-- [ ] Un échec du stockage concurrent fait échouer le run.
+- [ ] Une `RunFailedException` laisse le run à `Failed`, sans redistribution.
+- [ ] Une erreur système repasse les `data_job` `Running` à `Queued` et le run est repris par un autre runner.
 - [ ] Les `data_job` déjà terminés gardent leur état.
-- [ ] Le runner revient à `idle` dans tous les cas.
+- [ ] Le runner revient à `idle` dans tous les cas, même si la mise à jour d'état échoue.
 
 ### Tests (simulés)
 
-`RunFailureHandlerTests` : la mise en échec est appelée ; si elle lève une exception, celle-ci est journalisée et n'est pas propagée (le désenregistrement a donc lieu).
+`RunStateHandlerTests` : la mise à jour est appelée ; si elle lève une exception, celle-ci est journalisée et n'est pas propagée.
 
-Code de référence : `runner/Services/RunFailureHandler.cs`, `runner/tests/RunFailureHandlerTests.cs`, extraits dans `runner/MODIFICATIONS.md`.
+Code de référence : `hpclite-domain/`, `runner/Services/RunStateHandler.cs`, `runner/tests/RunStateHandlerTests.cs`, extraits dans `runner/MODIFICATIONS.md`.
+
+### Risques connus
+
+- Une erreur système durable relance le run sans fin : voir ticket LIMITE.
+- Les jobs déjà soumis à XGrid par le runner défaillant ne sont pas annulés ; le runner suivant les soumet à nouveau (sujet de l'annulation d'un job).
 
 Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings.json` illisible).
+
+---
+
+## LIMITE (backlog) — Nombre maximal de remises en file d'un run
+
+### Constat
+
+Après le BUG, une erreur système remet le run en file. Si elle persiste (partage réseau durablement inaccessible, par exemple), le run est redistribué indéfiniment et occupe les runners.
+
+### Attendu
+
+- Compteur de remises en file sur le `model_job` (colonne `requeue_count`, 0 par défaut), incrémenté par `RequeueRunningDataJobsAsync`.
+- Au-delà d'un maximum configurable (`RunnerSettings:MaxRequeueCount`), le run passe à `Failed` au lieu d'être remis en file.
+- Le compteur et la raison de l'échec sont journalisés.
+
+### Critères d'acceptation
+
+- [ ] Après N remises en file, le run passe à `Failed`.
+- [ ] Un run repris avec succès n'est pas affecté.
 
 ---
 
@@ -122,7 +142,7 @@ Tests : calcul des deux chemins ; aller-retour en base (projet d'intégration, h
 
 - Le runner référence `Styx.Infrastructure` et réutilise `XgridSettingsRepository.GetByModelJobIdAsync(inputs.JobSettings.MainJob.Id)`, appelé juste après le chargement de la configuration et avant la construction du host.
 - Remplace les usages de `inputs.TechnicalSettings` : `JobContext` RUN et AGG (`SessionMetaData`), `OmenBinary`, `AggregBinary`, `ConcurrentStorageAndRun` (aujourd'hui lu à la racine de `SchedulerRequest`, donc toujours `false` ; sans effet tant que XGrid n'a pas implémenté le mode concurrent).
-- Ligne absente : erreur explicite ; le run passe à `Failed` grâce au BUG corrigé.
+- Ligne absente : `RunFailedException` ; le run passe à `Failed` (BUG).
 - Tests : contextes construits à partir d'un repository simulé ; erreur si la ligne manque.
 
 ## TS4 — Retirer `TechnicalSettings` de `settings.json`
@@ -163,7 +183,7 @@ Préalables : BUG, TS2 et TS3.
 **Runner (`Program.cs`)**
 - `ConfigureServices` : `AddXCat(options)` ; `SqlConnectionFactory` de `Styx.Infrastructure.Factories` et `IFileManager` doivent être enregistrés (le premier est aussi nécessaire à TS3).
 - Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(…)` avec les SessionType et les chemins lus dans `model_job_xgrid_settings` (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
-- Toute exception remonte ; le BUG corrigé fait passer le run à `Failed`.
+- Zip ou paramètre manquant (`FileNotFoundException`, `ArgumentException`) : relancé en `RunFailedException`, le run passe à `Failed`. Erreur XGrid ou base : erreur système, le run est remis en file (BUG).
 
 **Tests** : `PackagePublisherTests` (déployeurs factices), `RunPackagesFactoryTests` (`IFileManager` simulé). Hors build : `PackageCatalogRepositoryTests`.
 
