@@ -10,13 +10,14 @@ Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests 
 2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`.
 3. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
 
-Migration sans rupture : TS2 écrit à la fois en base et dans le fichier, TS3 bascule le runner sur la base, TS4 retire la section du fichier. L'API et le runner peuvent donc être déployés séparément.
+Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 bascule le runner sur la base, TS4 retire la section du fichier. L'API et le runner peuvent donc être déployés séparément.
 
 ## Décisions
 
 - Aucun secret en base ni dans `settings.json`.
 - SgConnect (identifiants et paramètres de connexion) : configuration du runner et variables d'environnement, pas de table.
-- Les paramètres techniques propres au job sont en base (aucune table n'existe aujourd'hui).
+- Les paramètres techniques propres au job sont déjà en base dans le POC : table `model_job_xgrid_settings`, `XgridSettingsRepository` (Styx.Infrastructure), `ModelJobService.InsertTechnicalSettingsAsync`.
+- Le secret SgConnect figure aujourd'hui en dur dans `SettingsBuilder` (donc dans l'historique git), en base et dans les `settings.json` : il doit être renouvelé.
 - `XGridClient` n'est pas modifié.
 - La plateforme enregistrée dans `package_deployment.platform` est la cible derrière XGrid : `Azure`, puis `Symphony`.
 - Pas de `System.IO.Abstractions` : les accès disque passent par `IFileManager`, simulé dans les tests.
@@ -51,55 +52,53 @@ Cas aggravant (région 6, `ConcurrentStorageAndRun`) : une erreur du stockage co
 
 ### Attendu
 
-- Dans le `catch` du bloc principal, avant le `finally` : les `data_job` et `data_task` non terminés du `model_job` passent à `Failed` avec le message de l'exception. Les états terminaux (`Finished`, `Failed`, `Canceled`) ne changent pas.
-- Réutiliser `ModelJobRepository.FailDataJobsAsync` du scheduler (le déplacer ou l'exposer au runner), sans nouvelle logique.
-- Région 6 : l'erreur est journalisée en `Error` et fait échouer le run de la même façon.
+- Dans le `catch` du bloc principal, avant le `finally` : les `data_job` non terminés du `model_job` passent à `Failed` (même règle que `ModelJobRepository.FailDataJobsAsync` du scheduler ; l'état du run ne dépend que des `data_job`). Les états terminaux (`Finished`, `Failed`, `Canceled`) ne changent pas. Le message de l'exception est journalisé (`data_job` n'a pas de colonne pour lui).
+- Nouvelle méthode `JobRepository.FailDataJobsAsync` côté runner, et `RunFailureHandler.MarkRunFailedAsync` pour l'appel (voir `runner/`).
+- Région 6 : l'erreur est journalisée en `Error`, puis relancée après la fermeture de la session de storage ; elle fait échouer le run de la même façon.
 - Si la mise en échec échoue elle-même : journalisation en `Error`, et le runner est désenregistré quoi qu'il arrive.
 
 ### Critères d'acceptation
 
-- [ ] Une exception levée avant `SubmitJobsAsync` laisse le `model_job` à `Failed`, avec le message de l'erreur.
+- [ ] Une exception levée avant `SubmitJobsAsync` laisse le `model_job` à `Failed` ; le message est dans le journal du runner.
 - [ ] Un échec du stockage concurrent fait échouer le run.
 - [ ] Les `data_job` déjà terminés gardent leur état.
 - [ ] Le runner revient à `idle` dans tous les cas.
 
 ### Tests (simulés)
 
-- Exception dans le pipeline : mise en échec du `model_job`, puis désenregistrement.
-- Exception du stockage concurrent : mise en échec.
-- La mise en échec lève une exception : le désenregistrement a quand même lieu.
+`RunFailureHandlerTests` : la mise en échec est appelée ; si elle lève une exception, celle-ci est journalisée et n'est pas propagée (le désenregistrement a donc lieu).
+
+Code de référence : `runner/Services/RunFailureHandler.cs`, `runner/tests/RunFailureHandlerTests.cs`, extraits dans `runner/MODIFICATIONS.md`.
 
 Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings.json` illisible).
 
 ---
 
-## TS1 — Paramètres SgConnect hors de `settings.json`
+## TS1 — SgConnect hors de l'API et de la base
 
-- Runner : `XGridContext` est construit à partir de la configuration du runner, et non plus de `inputs.TechnicalSettings.SgConnect` :
-  - `Scope` et `Environment` dans le `appsettings.json` du runner, section `SgConnect` ;
-  - `ClientId` et `ClientSecret` dans les variables d'environnement `SGCONNECT_CLIENT_ID` et `SGCONNECT_CLIENT_SECRET`, déjà lues par `XGridContext`.
-- Exploitation : poser ces variables sur les machines HpcLite et renouveler le secret actuellement exposé.
-- Tests : erreur explicite si l'identifiant ou le secret manque.
+Ordre de livraison :
+1. **Runner** : `XGridContext` construit à partir de la section `SgConnect` du `appsettings.json` du runner (`Scope`, `Environment`) ; `ClientId` et `ClientSecret` lus dans `SGCONNECT_CLIENT_ID` et `SGCONNECT_CLIENT_SECRET` (déjà géré par `XGridContext`). Les valeurs de `settings.json` ne sont plus lues.
+2. **API** : suppression de `TechnicalSettings.SgConnect`, `SgConnectConfig` et `SettingsBuilder.BuildSgConnectConfig` (identifiants en dur) ; colonnes `sg_connect_*` retirées des requêtes de `XgridSettingsRepository`.
+3. **Base** : suppression des quatre colonnes `sg_connect_*` de `model_job_xgrid_settings`.
+4. **Exploitation** : renouveler le secret, poser les deux variables sur les machines HpcLite, supprimer les anciens `settings.json` du partage.
 
-## TS2 — Paramètres techniques du job en base (API)
+Tests : erreur explicite si l'identifiant ou le secret manque (déjà dans `XGridContext`) ; `settings.json` et la table ne contiennent plus aucun identifiant.
 
-**Base de données** : table `model_job_technical_settings`, une ligne par `model_job` (clé étrangère) :
-- run : `run_command_name`, `run_service_id`, `run_session_type` ;
-- agrégation : `agg_command_name`, `agg_service_id`, `agg_session_type` ;
-- `omen_binary`, `aggreg_binary`, `concurrent_storage_and_run` ;
-- XCat : `model_zip`, `aggregator_zip`.
+Extraits : `runner/MODIFICATIONS.md`.
 
-**Code**
-- `ITechnicalSettingsRepository` : `InsertAsync(…)` et `GetByModelJobIdAsync(long modelJobId)`, en Dapper sur le modèle des repositories existants.
-- L'API enregistre ces valeurs au moment où elle génère `settings.json`. Elle continue d'écrire la section `TechnicalSettings` dans le fichier jusqu'à TS4.
-- `model_zip` = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip` ; `aggregator_zip` = `{dossier de aggregatorPath}\aggregator.zip`. L'API ne vérifie pas leur présence.
+## TS2 — Chemins des packages dans les paramètres techniques (API)
 
-**Tests** : correspondance entre valeurs calculées et colonnes ; mêmes valeurs en base et dans le fichier ; calcul des deux chemins.
+Les paramètres techniques sont déjà enregistrés en base dans le POC (`model_job_xgrid_settings`). Reste la partie XCat :
+- colonnes `model_zip` et `aggregator_zip` dans `model_job_xgrid_settings` ;
+- propriétés correspondantes dans `TechnicalSettings` et requêtes de `XgridSettingsRepository` (insertion, upsert, lecture) ;
+- valeurs calculées au moment de `InsertTechnicalSettingsAsync` : `model_zip` = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip` ; `aggregator_zip` = `{dossier de aggregatorPath}\aggregator.zip`. L'API ne vérifie pas leur présence.
+
+Tests : calcul des deux chemins ; aller-retour en base (projet d'intégration, hors build).
 
 ## TS3 — Le runner lit ses paramètres techniques en base
 
-- `Program.cs`, juste après le chargement de la configuration et avant la construction du host : `GetByModelJobIdAsync(inputs.JobSettings.MainJob.Id)`.
-- Remplace les usages de `inputs.TechnicalSettings` : `JobContext` RUN et AGG (`SessionMetaData`), `OmenBinary`, `AggregBinary`, `ConcurrentStorageAndRun`.
+- Le runner référence `Styx.Infrastructure` et réutilise `XgridSettingsRepository.GetByModelJobIdAsync(inputs.JobSettings.MainJob.Id)`, appelé juste après le chargement de la configuration et avant la construction du host.
+- Remplace les usages de `inputs.TechnicalSettings` : `JobContext` RUN et AGG (`SessionMetaData`), `OmenBinary`, `AggregBinary`, `ConcurrentStorageAndRun` (aujourd'hui lu à la racine de `SchedulerRequest`, donc toujours `false` ; sans effet tant que XGrid n'a pas implémenté le mode concurrent).
 - Ligne absente : erreur explicite ; le run passe à `Failed` grâce au BUG corrigé.
 - Tests : contextes construits à partir d'un repository simulé ; erreur si la ligne manque.
 
@@ -125,7 +124,7 @@ Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings
 
 ## XCat T3 — Catalogue et déploiement côté runner (fonction désactivée)
 
-Préalables : BUG et TS3.
+Préalables : BUG, TS2 et TS3.
 
 **Base de données** : `database/001_xcat_packages.sql` ; `ModelPackageId` et `AggregatorPackageId` (nullables) sur `ModelJob`.
 
@@ -140,7 +139,7 @@ Préalables : BUG et TS3.
 
 **Runner (`Program.cs`)**
 - `ConfigureServices` : `AddXCat(connectionString, options)`.
-- Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(…)` avec les SessionType et les chemins lus en base (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
+- Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(…)` avec les SessionType et les chemins lus dans `model_job_xgrid_settings` (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
 - Toute exception remonte ; le BUG corrigé fait passer le run à `Failed`.
 
 **Tests** : `PackagePublisherTests` (déployeurs factices), `RunPackagesFactoryTests` (`IFileManager` simulé). Hors build : `PackageCatalogRepositoryTests`.
