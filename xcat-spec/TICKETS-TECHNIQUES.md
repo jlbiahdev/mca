@@ -173,10 +173,51 @@ Lancer un run, puis exécuter `SELECT model_zip, aggregator_zip FROM model_job_x
 
 ## TS3 — Le runner lit ses paramètres techniques en base
 
-- Le runner référence `Styx.Infrastructure` et réutilise `XgridSettingsRepository.GetByModelJobIdAsync(inputs.JobSettings.MainJob.Id)`, appelé juste après le chargement de la configuration et avant la construction du host.
-- Remplace les usages de `inputs.TechnicalSettings` : `JobContext` RUN et AGG (`SessionMetaData`), `OmenBinary`, `AggregBinary`, `ConcurrentStorageAndRun` (aujourd'hui lu à la racine de `SchedulerRequest`, donc toujours `false` ; sans effet tant que XGrid n'a pas implémenté le mode concurrent).
-- Ligne absente : `RunFailedException` ; le run passe à `Failed` (BUG).
-- Tests : contextes construits à partir d'un repository simulé ; erreur si la ligne manque.
+Préalables : TS1 et TS2. Le runner référence `Styx.Infrastructure`.
+
+### Où
+`Program.cs` du runner, **avant `.Build()`** : les `JobContext` RUN et AGG sont enregistrés dans `ConfigureServices` à partir de ces paramètres. Le conteneur n'existe pas encore : le repository est instancié à la main, avec la même `connectionString` que celle passée ensuite à `SqlConnectionFactory`.
+
+```csharp
+// 2 bis. Paramètres techniques lus en base (TS3) — avant la construction du host
+var technicalSettings = await LoadTechnicalSettingsAsync(connectionString, inputs.JobSettings.MainJob.Id);
+```
+
+```csharp
+static async Task<TechnicalSettings> LoadTechnicalSettingsAsync(string connectionString, long modelJobId)
+{
+    var settingsRepository = new XgridSettingsRepository(
+        new Styx.Infrastructure.Factories.SqlConnectionFactory(connectionString));
+
+    var settings = await settingsRepository.GetByModelJobIdAsync(modelJobId);
+    if (settings is not null)
+        return settings;
+
+    var modelJobRepository = new ModelJobStateRepository(new SqlConnectionFactory(connectionString));
+    await modelJobRepository.FailDataJobsAsync(modelJobId);
+    throw new RunFailedException($"Technical settings not found for model_job={modelJobId}");
+}
+```
+
+### Remplacements de `inputs.TechnicalSettings`
+- `JobContext` RUN : `technicalSettings.MetadataRun.ToSessionMetaData(...)` ;
+- `JobContext` AGG : `technicalSettings.MetadataAgg.ToSessionMetaData(...)` ;
+- `omenBinary = technicalSettings.Binaries.OmenBinary` ; `aggregBinary = technicalSettings.Binaries.AggregBinary` ;
+- `ConcurrentStorageAndRun` : remplacer la lecture à la racine de `SchedulerRequest` (toujours `false`) par `technicalSettings.ConcurrentStorageAndRun` ; sans effet tant que XGrid n'a pas implémenté le mode concurrent ;
+- supprimer la ligne commentée `XGridContext(inputs.TechnicalSettings.SgConnect)` (reste de TS1).
+
+`technicalSettings.Packages` n'est pas encore utilisé : il sert à XCat T3.
+
+### Ligne absente
+L'erreur survient avant le `try` et avant l'enregistrement du runner : ni le `catch (RunFailedException)` (BUG) ni le `finally` ne s'appliquent. Les data_jobs sont encore `Queued` avec `runner_id` NULL ; une simple exception ferait relancer le run sans fin par le scheduler. Le helper passe donc lui-même les data_jobs à `Failed` avant de lever l'exception.
+
+### À vérifier à l'implémentation
+- Nom et retour de la méthode de lecture de `XgridSettingsRepository` (supposé : `GetByModelJobIdAsync`, `null` si absente).
+- Deux `SqlConnectionFactory` (`Styx.Infrastructure.Factories` et HpcLite) : alias `using` si nécessaire.
+
+### Test (manuel)
+- Run normal : les `JobContext` et les binaires viennent de la base (modifier une valeur en base et la retrouver dans les journaux du runner).
+- Ligne supprimée en base : les data_jobs passent à `Failed`, le runner s'arrête avec le message explicite, le run n'est pas relancé.
 
 ## TS4 — Retirer `TechnicalSettings` de `settings.json`
 
