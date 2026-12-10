@@ -26,7 +26,7 @@ Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 ba
 
 ## Points d'attention
 
-- `IFileManager` reçoit `Stream OpenRead(string path)` (XCat T3) et `string ReadAggregatorPath(string configXmlPath)` (XCat T1).
+- `IFileManager` reçoit `Stream OpenRead(string path)` (XCat T3) et `string ReadAggregatorPath(string configXmlPath)` (TS2).
 - Le runner doit avoir `IFileManager` dans son conteneur d'injection (à vérifier lors de XCat T3).
 
 ---
@@ -144,12 +144,29 @@ ALTER TABLE public.model_job_xgrid_settings
 Colonnes nullables : les lignes existantes n'ont pas de valeur.
 
 ### Code (API)
+Les chemins sont calculés à la préparation du job, au même endroit que les SessionType, avec les mêmes données d'entrée. L'API ne vérifie pas que les zips existent : c'est le runner qui le fait (T3).
+
+**Constantes** : `CommonFiles.ModelZip = "omenmodel.zip"` et `CommonFiles.AggregatorZip = "aggregator.zip"`.
+
+**Lecture de `aggregatorPath`** (avancée depuis XCat T1)
+- `IFileManager.ReadAggregatorPath(string configXmlPath)` : reprend le code privé de `XGridSessionTypeBuilder`.
+- `XGridSessionTypeBuilder` : `BuildAggregationSessionTypeFromAggregatorPath(aggregatorPath, aggregatorRootPath, aggregBinary)` rendue publique ; `BuildAggregationSessionType(configXmlPath, …)` et `ReadAggregatorPath` supprimées.
+
+**`AbsJobDependenciesBuilder.ConfigureXGrid`**
+- `fileManager.FileExists(BaseWorkFolders.ConfigXmlPath)` (même erreur qu'aujourd'hui), puis `aggregatorPath = fileManager.ReadAggregatorPath(BaseWorkFolders.ConfigXmlPath)`, lu une seule fois ;
+- SessionType d'agrégation calculé à partir de `aggregatorPath` ;
+- `ModelZip = Path.Combine(BaseWorkFolders.OmenLaunchFolder, CommonFiles.ModelZip)` (`OmenLaunchFolder` : dossier des nouveaux exes poussés vers la grille, renseigné pour toutes les familles) ;
+- `AggregatorZip = Path.Combine(Path.GetDirectoryName(aggregatorPath)!, CommonFiles.AggregatorZip)` ;
+- `XGridSettingsFromJob` : nouvelles propriétés `required` `ModelZip` et `AggregatorZip`.
+
+**`TechnicalSettings` / `SettingsBuilder`** (`Styx.Domain.HpcLite.Model`)
 - `TechnicalSettings` : nouvelle propriété `Packages` de type `PackagesConfig` (`ModelZip`, `AggregatorZip`).
-- `XgridSettingsRepository` : ajout des deux colonnes dans l'insertion, l'upsert et la lecture (`Map(row)`).
-- `InsertTechnicalSettingsAsync` calcule les valeurs :
-  - `model_zip` = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip` ;
-  - `aggregator_zip` = `{dossier de aggregatorPath}\aggregator.zip`.
-- L'API ne vérifie pas que ces fichiers existent : c'est le runner qui le fait (T3).
+- `Build(id, modelJobId, runSessionType, aggregSessionType, modelZip, aggregatorZip)` ; `BuildPackages(modelZip, aggregatorZip)` sans valeur par défaut.
+- `BuildDefault` supprimé.
+
+**`JobOrchestrator.SubmitJobAsync`** (étape 4) : appel direct à `Build` avec `job.XGridSettings`. Supprimer la branche `applinx.UseDefaultSessionTypes()`, ainsi que `UseDefaultSessionTypes`, `GetDefaultRunSessionType` et `GetDefaultAggSessionType` dans `IApplinxProperties`, et leurs clés de configuration.
+
+**`XgridSettingsRepository`** : ajout des deux colonnes dans l'insertion, l'upsert et la lecture (`Map(row)`).
 
 ### Test (manuel)
 Lancer un run, puis exécuter `SELECT model_zip, aggregator_zip FROM model_job_xgrid_settings WHERE model_job_id = …` : les deux chemins attendus sont présents.
@@ -175,9 +192,7 @@ Lancer un run, puis exécuter `SELECT model_zip, aggregator_zip FROM model_job_x
 |---|---|
 | `Styx.Infrastructure/Builders/XGridSessionTypeBuilder.cs` | `XGC/Naming/XGridSessionTypeBuilder.cs` (namespace `…XGridCatalog.Naming`) |
 
-- `IFileManager` : ajouter `string ReadAggregatorPath(string configXmlPath)` ; l'implémentation reprend le code privé actuel du builder.
-- Builder : rendre publique `BuildAggregationSessionTypeFromAggregatorPath(aggregatorPath, aggregatorRootPath, aggregBinary)` ; supprimer `BuildAggregationSessionType(configXmlPath, …)` et `ReadAggregatorPath`.
-- Appelant (API) : `fileManager.FileExists(configXmlPath)` (même erreur qu'aujourd'hui), puis `fileManager.ReadAggregatorPath(…)`, puis le builder.
+Préalable : TS2 (lecture de `aggregatorPath` déjà sortie du builder). Ce ticket se limite au déplacement de la classe ; mettre à jour les `using` des appelants.
 - Tests (fonctions pures) : `BuildRunSessionType` par famille de job ; `dotnetcore8.0\v3.0.0\OmenAggregatorLaunch.exe`, `framework4.7.2\V1.0.5.2\OmenAggregatorLaunch.exe` ; erreurs : hors racine, ne se termine pas par `AggregBinary`, version vide.
 - Fin : `settings.json` identique avant et après.
 

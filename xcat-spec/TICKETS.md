@@ -48,7 +48,7 @@ xcat-spec/
 
 ## Points à adapter au code existant
 
-- Le « répertoire du modèle » est le dossier qui contient `OmenLaunch` (par exemple `2026.04.01_xgrid_opti_stream`).
+- Le zip du modèle se trouve dans `OmenLaunchFolder` (`PathFolders`), à côté de `OmenLaunch.exe` : dossier des nouveaux exes poussés vers la grille.
 - Le nom de l'agrégateur est construit à partir du dossier parent de l'exe, au lieu de retirer `AggregBinary` (`usersettings.json`). Résultat identique, plus simple ; écart à la spec.
 
 ---
@@ -61,7 +61,7 @@ xcat-spec/
 - Nom du modèle = `{activité}_{nom du dossier modèle}`.
   - Activités : Omen savings → `savings` ; Omen non life → `nonlife` ; Omen risk life → `risklife` ; Omen tdr → `tdr` ; Omen risk life kp → `risklife_kp` ; Omen savings brd → `savings_brd`.
   - Le type de job s'appuie sur sa représentation existante dans Styx, pas sur un libellé affiché.
-- Zip du modèle = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip`.
+- Zip du modèle = `omenmodel.zip` dans `OmenLaunchFolder`.
 - Agrégateur :
   - `aggregatorPath` est lu dans le `config.xml` du dossier modèle ;
   - ce chemin doit commencer par `AggregatorRootPath` (configuration), sans tenir compte de la casse ; sinon erreur ;
