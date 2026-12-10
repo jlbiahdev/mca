@@ -81,27 +81,54 @@ Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings
 ## BUG-DISPATCH — Dispatch light bloqué quand l'agent HpcLite est injoignable
 
 ### Constat
-`JobListenerService` (scheduler) appelle les deux dispatchs l'un après l'autre, au démarrage et dans `ListenLoopAsync` :
-```csharp
-await _dispatcher.TryDispatchAllPendingAsync();       // grille
-await _lightDispatcher.TryDispatchAllPendingAsync();  // light
-```
-Quand l'agent est injoignable, la boucle de `GridJobDispatchService.TryDispatchAllPendingAsync` ne rend jamais la main : l'appel échoue, le rollback remet le `model_job` et le runner dans leur état initial, le tour suivant les reprend. Le dispatch light n'est jamais atteint : les tâches light de tous les jobs restent `Submitted`, y compris celles de jobs sans lien avec le job grille.
+`JobListenerService` (scheduler) appelle `lightDispatcher` puis `gridDispatcher`, au démarrage et dans `ListenLoopAsync`. Quand l'agent est injoignable, `GridJobDispatchService.TryDispatchAllPendingAsync` ne rend jamais la main : l'appel échoue, le rollback remet le `model_job` et le runner dans leur état initial, le tour suivant les reprend. Au démarrage, le light passe une fois, puis `ListenLoopAsync` ne démarre jamais : aucun NOTIFY ni poll n'est traité, et les tâches light des jobs créés ensuite restent `Submitted`, même sans lien avec le job grille.
 
 ### Attendu
-Les dispatchs grille et light sont indépendants (aucun `model_job` commun) : un incident de l'un ne bloque pas l'autre. Le comportement de la boucle grille ne change pas : tant que l'agent est injoignable, l'erreur est journalisée à chaque tentative.
+Les dispatchs grille et light sont indépendants (aucun `model_job` commun) : un dispatch bloqué ne bloque pas l'autre. Le comportement de la boucle grille ne change pas : tant que l'agent est injoignable, l'erreur est journalisée à chaque tentative.
 
 ### Code (`JobListenerService`)
-Aux deux endroits (dispatch initial et `ListenLoopAsync`) :
+Une boucle par dispatcher, chacune avec sa connexion LISTEN et son poll :
 ```csharp
-await Task.WhenAll(
-    _dispatcher.TryDispatchAllPendingAsync(),
-    _lightDispatcher.TryDispatchAllPendingAsync());
+protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+    Task.WhenAll(
+        RunDispatchLoopAsync(lightDispatcher.TryDispatchAllPendingAsync, stoppingToken),
+        RunDispatchLoopAsync(gridDispatcher.TryDispatchAllPendingAsync, stoppingToken));
+
+private async Task RunDispatchLoopAsync(Func<Task> dispatch, CancellationToken stoppingToken)
+{
+    // Initial dispatch on startup: pick up any jobs submitted while the Scheduler was down
+    await dispatch();
+
+    while (!stoppingToken.IsCancellationRequested)
+    {
+        try
+        {
+            await ListenLoopAsync(dispatch, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            break;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[JobListener] LISTEN connection lost — reconnecting in 5s");
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+    }
+}
 ```
-Chaque service garde son `SemaphoreSlim` : pas de boucles concurrentes au sein d'un même service.
+`ListenLoopAsync` reçoit `Func<Task> dispatch` ; connexion, LISTEN et log inchangés ; la boucle devient :
+```csharp
+while (!ct.IsCancellationRequested)
+{
+    await conn.WaitAsync(TimeSpan.FromSeconds(_pollIntervalSeconds), ct);
+    await dispatch();
+}
+```
+Chaque dispatcher garde son `SemaphoreSlim`. Le scheduler ouvre deux connexions LISTEN au lieu d'une.
 
 ### Test (manuel)
-Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente et un nouveau job avec une tâche light : l'erreur « Agent unreachable » est journalisée en boucle et la tâche light passe à `Running` puis `Finished`.
+Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente ; créer ensuite un nouveau job avec une tâche light : l'erreur « Agent unreachable » est journalisée en boucle et la tâche light du nouveau job passe à `Running` puis `Finished`.
 
 ---
 
