@@ -131,12 +131,29 @@ Extraits : `runner/MODIFICATIONS.md`.
 
 ## TS2 — Chemins des packages dans les paramètres techniques (API)
 
-Les paramètres techniques sont déjà enregistrés en base dans le POC (`model_job_xgrid_settings`). Reste la partie XCat :
-- colonnes `model_zip` et `aggregator_zip` dans `model_job_xgrid_settings` ;
-- propriétés correspondantes dans `TechnicalSettings` et requêtes de `XgridSettingsRepository` (insertion, upsert, lecture) ;
-- valeurs calculées au moment de `InsertTechnicalSettingsAsync` : `model_zip` = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip` ; `aggregator_zip` = `{dossier de aggregatorPath}\aggregator.zip`. L'API ne vérifie pas leur présence.
+Les paramètres techniques sont déjà enregistrés en base dans le POC (`model_job_xgrid_settings`). Reste la partie XCat.
 
-Tests : calcul des deux chemins ; aller-retour en base (projet d'intégration, hors build).
+Les colonnes `binaries_*` existantes sont conservées : elles indiquent quel exe sera lancé. Les zips servent à envoyer la dernière version des exes si nécessaire. Ce sont deux informations distinctes (confirmé par l'équipe modèle).
+
+### Base : colonnes à créer
+```sql
+ALTER TABLE public.model_job_xgrid_settings
+  ADD COLUMN IF NOT EXISTS model_zip      character varying(500) COLLATE pg_catalog."default",
+  ADD COLUMN IF NOT EXISTS aggregator_zip character varying(500) COLLATE pg_catalog."default";
+```
+Colonnes nullables : les lignes existantes n'ont pas de valeur.
+
+### Code (API)
+- `TechnicalSettings` : propriétés `ModelZip` et `AggregatorZip`.
+- `XgridSettingsRepository` : ajout des deux colonnes dans l'insertion, l'upsert et la lecture (`Map(row)`).
+- `InsertTechnicalSettingsAsync` calcule les valeurs :
+  - `model_zip` = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip` ;
+  - `aggregator_zip` = `{dossier de aggregatorPath}\aggregator.zip`.
+- L'API ne vérifie pas que ces fichiers existent : c'est le runner qui le fait (T3).
+
+### Tests
+- Calcul des deux chemins.
+- Aller-retour en base : projet d'intégration, hors build.
 
 ## TS3 — Le runner lit ses paramètres techniques en base
 
