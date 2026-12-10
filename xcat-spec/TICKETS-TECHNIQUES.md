@@ -144,16 +144,15 @@ ALTER TABLE public.model_job_xgrid_settings
 Colonnes nullables : les lignes existantes n'ont pas de valeur.
 
 ### Code (API)
-- `TechnicalSettings` : propriétés `ModelZip` et `AggregatorZip`.
+- `TechnicalSettings` : nouvelle propriété `Packages` de type `PackagesConfig` (`ModelZip`, `AggregatorZip`).
 - `XgridSettingsRepository` : ajout des deux colonnes dans l'insertion, l'upsert et la lecture (`Map(row)`).
 - `InsertTechnicalSettingsAsync` calcule les valeurs :
   - `model_zip` = `{dossier modèle}\OmenLaunch\bin\publish\omenmodel.zip` ;
   - `aggregator_zip` = `{dossier de aggregatorPath}\aggregator.zip`.
 - L'API ne vérifie pas que ces fichiers existent : c'est le runner qui le fait (T3).
 
-### Tests
-- Calcul des deux chemins.
-- Aller-retour en base : projet d'intégration, hors build.
+### Test (manuel)
+Lancer un run, puis exécuter `SELECT model_zip, aggregator_zip FROM model_job_xgrid_settings WHERE model_job_id = …` : les deux chemins attendus sont présents.
 
 ## TS3 — Le runner lit ses paramètres techniques en base
 
@@ -199,7 +198,7 @@ Préalables : BUG, TS2 et TS3.
 
 **Runner (`Program.cs`)**
 - `ConfigureServices` : `AddXCat(options)` ; `SqlConnectionFactory` de `Styx.Infrastructure.Factories` et `IFileManager` doivent être enregistrés (le premier est aussi nécessaire à TS3).
-- Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(…)` avec les SessionType et les chemins lus dans `model_job_xgrid_settings` (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
+- Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(MetadataRun.SessionType, Packages.ModelZip, MetadataAgg.SessionType, Packages.AggregatorZip)` à partir des `TechnicalSettings` lus en base (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
 - Zip ou paramètre manquant (`FileNotFoundException`, `ArgumentException`) : relancé en `RunFailedException`, le run passe à `Failed`. Erreur XGrid ou base : erreur système, le run est remis en file (BUG).
 
 **Tests** : `PackagePublisherTests` (déployeurs factices), `RunPackagesFactoryTests` (`IFileManager` simulé). Hors build : `PackageCatalogRepositoryTests`.
