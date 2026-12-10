@@ -26,7 +26,7 @@ Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 ba
 
 ## Points d'attention
 
-- `IFileManager` reçoit `Stream OpenRead(string path)` (XCat T3) et `string ReadAggregatorPath(string configXmlPath)` (TS2).
+- `IFileManager` reçoit `Stream OpenRead(string path)` (XCat T3).
 - Le runner doit avoir `IFileManager` dans son conteneur d'injection (à vérifier lors de XCat T3).
 
 ---
@@ -186,14 +186,16 @@ Lancer un run, puis exécuter `SELECT model_zip, aggregator_zip FROM model_job_x
 
 ---
 
-## XCat T1 — Déplacer le calcul des SessionType dans XGC
+## XCat T1 — Déplacer le calcul des paramètres de packages dans XGC
 
 | Depuis | Vers |
 |---|---|
-| `Styx.Infrastructure/Builders/XGridSessionTypeBuilder.cs` | `XGC/Naming/XGridSessionTypeBuilder.cs` (namespace `…XGridCatalog.Naming`) |
+| `Styx.Infrastructure/Builders/XGridPackageSettingsBuilder.cs` | `XGC/Naming/XGridPackageSettingsBuilder.cs` (namespace `…XGridCatalog.Naming`) |
 
-Préalable : TS2 (lecture de `aggregatorPath` déjà sortie du builder). Ce ticket se limite au déplacement de la classe ; mettre à jour les `using` des appelants.
-- Tests (fonctions pures) : `BuildRunSessionType` par famille de job ; `dotnetcore8.0\v3.0.0\OmenAggregatorLaunch.exe`, `framework4.7.2\V1.0.5.2\OmenAggregatorLaunch.exe` ; erreurs : hors racine, ne se termine pas par `AggregBinary`, version vide.
+Préalable : TS2. Ce ticket se limite au déplacement de la classe ; mettre à jour les `using` des appelants (`AbsJobDependenciesBuilder.ConfigureXGrid`).
+- Tests :
+  - `BuildRunSessionType` par famille de job ; `BuildModelZipFile` (fonctions pures) ;
+  - `BuildAggregatorSessionType` et `BuildAggregatorZipFile` lisent le `config.xml` (`XDocument.Load`) : tests avec un `config.xml` temporaire. Cas : `dotnetcore8.0\v3.0.0\OmenAggregatorLaunch.exe`, `framework4.7.2\V1.0.5.2\OmenAggregatorLaunch.exe` ; erreurs : `aggregatorPath` absent, hors racine, ne se termine pas par `AggregBinary`, version vide.
 - Fin : `settings.json` identique avant et après.
 
 ## XCat T3 — Catalogue et déploiement côté runner (fonction désactivée)
