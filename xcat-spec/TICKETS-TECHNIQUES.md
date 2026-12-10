@@ -9,6 +9,7 @@ Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests 
 1. **BUG** — un run reste bloqué quand le runner échoue hors des jobs de run.
    - **LIMITE** (backlog, après le BUG) — nombre maximal de remises en file.
    - **REFACTO** (backlog, sans dépendance) — infrastructure HpcLite séparée du domaine.
+   - **BUG-DISPATCH** (sans dépendance) — le dispatch light est bloqué quand l'agent HpcLite est injoignable.
 2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`.
 3. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
 
@@ -74,6 +75,33 @@ Code de référence : `hpclite-domain/`, `runner/Services/RunStateHandler.cs`, `
 - Les jobs déjà soumis à XGrid par le runner défaillant ne sont pas annulés ; le runner suivant les soumet à nouveau (sujet de l'annulation d'un job).
 
 Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings.json` illisible).
+
+---
+
+## BUG-DISPATCH — Dispatch light bloqué quand l'agent HpcLite est injoignable
+
+### Constat
+`JobListenerService` (scheduler) appelle les deux dispatchs l'un après l'autre, au démarrage et dans `ListenLoopAsync` :
+```csharp
+await _dispatcher.TryDispatchAllPendingAsync();       // grille
+await _lightDispatcher.TryDispatchAllPendingAsync();  // light
+```
+Quand l'agent est injoignable, la boucle de `GridJobDispatchService.TryDispatchAllPendingAsync` ne rend jamais la main : l'appel échoue, le rollback remet le `model_job` et le runner dans leur état initial, le tour suivant les reprend. Le dispatch light n'est jamais atteint : les tâches light de tous les jobs restent `Submitted`, y compris celles de jobs sans lien avec le job grille.
+
+### Attendu
+Les dispatchs grille et light sont indépendants (aucun `model_job` commun) : un incident de l'un ne bloque pas l'autre. Le comportement de la boucle grille ne change pas : tant que l'agent est injoignable, l'erreur est journalisée à chaque tentative.
+
+### Code (`JobListenerService`)
+Aux deux endroits (dispatch initial et `ListenLoopAsync`) :
+```csharp
+await Task.WhenAll(
+    _dispatcher.TryDispatchAllPendingAsync(),
+    _lightDispatcher.TryDispatchAllPendingAsync());
+```
+Chaque service garde son `SemaphoreSlim` : pas de boucles concurrentes au sein d'un même service.
+
+### Test (manuel)
+Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente et un nouveau job avec une tâche light : l'erreur « Agent unreachable » est journalisée en boucle et la tâche light passe à `Running` puis `Finished`.
 
 ---
 
