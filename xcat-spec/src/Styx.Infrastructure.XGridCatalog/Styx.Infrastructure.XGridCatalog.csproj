@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.*" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.*" />
+    <PackageReference Include="Npgsql" Version="8.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- IFileManager et SqlConnectionFactory. Chemins à adapter à l'arborescence de la solution. -->
+    <ProjectReference Include="..\Styx.Domain\Styx.Domain.csproj" />
+    <ProjectReference Include="..\Styx.Infrastructure\Styx.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

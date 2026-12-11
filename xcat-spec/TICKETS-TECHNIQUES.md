@@ -1,0 +1,331 @@
+# Tickets techniques — paramètres techniques en base et XCat
+
+Les règles fonctionnelles de XCat sont dans `TICKETS.md`. Ce document liste, ticket par ticket, ce qu'il faut coder ou reprendre du POC dans l'API et le runner.
+
+Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests : `XGC.Tests` (dans le build), `XGC.IntegrationTests` (hors build, lancé à la main).
+
+## Ordre de livraison
+
+1. **BUG** — un run reste bloqué quand le runner échoue hors des jobs de run.
+   - **LIMITE** (backlog, après le BUG) — nombre maximal de remises en file.
+   - **REFACTO** (backlog, sans dépendance) — infrastructure HpcLite séparée du domaine.
+   - **BUG-DISPATCH** (sans dépendance) — le dispatch light est bloqué quand l'agent HpcLite est injoignable.
+2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`.
+3. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
+
+Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 bascule le runner sur la base, TS4 retire la section du fichier. L'API et le runner peuvent donc être déployés séparément.
+
+## Décisions
+
+- Aucun secret en base ni dans `settings.json`.
+- SgConnect (identifiants et paramètres de connexion) : configuration du runner et variables d'environnement, pas de table.
+- Les paramètres techniques propres au job sont déjà en base dans le POC : table `model_job_xgrid_settings`, `XgridSettingsRepository` (Styx.Infrastructure), `ModelJobService.InsertTechnicalSettingsAsync`.
+- Le secret SgConnect figure aujourd'hui en dur dans `SettingsBuilder` (donc dans l'historique git), en base et dans les `settings.json` : il doit être renouvelé.
+- `XGridClient` n'est pas modifié.
+- La plateforme enregistrée dans `package_deployment.platform` est la cible derrière XGrid : `Azure`, puis `Symphony`.
+- Pas de `System.IO.Abstractions` : les accès disque passent par `IFileManager`, simulé dans les tests.
+
+## Points d'attention
+
+- `IFileManager` reçoit `Stream OpenRead(string path)` (XCat T3).
+- Le runner doit avoir `IFileManager` dans son conteneur d'injection (à vérifier lors de XCat T3).
+
+---
+
+## BUG — Erreur du runner hors des jobs de run : run bloqué ou relancé sans fin
+
+### Règle
+
+- Une erreur **liée au run** (données, configuration du job) fait passer le run à `Failed`.
+- Une erreur **système** (base, réseau, XGrid indisponible, plantage) remet le run en file : un autre runner le reprend.
+
+### Constat
+
+Dans `Styx.Application.HpcLite.Runner/Program.cs`, toute exception du bloc principal tombe dans un seul `catch (Exception x)` qui journalise ; le `finally` désenregistre le runner et `ClearRunnerAsync` vide `model_job.runner_id`. Le scheduler reprend les `model_job` sans runner qui ont des `data_job` en `Queued` (`GetPendingModelJobIdsAsync`). Conséquences :
+
+- **Erreur liée au run** (cycle dans les dépendances, entrée introuvable, bientôt package introuvable) : les `data_job` restent en `Queued`, le run est redistribué, échoue de la même façon, sans fin. Il ne passe jamais à `Failed`.
+- **Erreur système après le démarrage de certains jobs** : les `data_job` en `Running` le restent ; le run n'est plus repris par le scheduler et reste bloqué.
+- Région 6 (`ConcurrentStorageAndRun`) : l'erreur du stockage concurrent est journalisée en `Debug` seulement.
+
+### Attendu
+
+- Nouvelle exception `RunFailedException` (HpcLite.Domain) pour les erreurs liées au run ; `ValidateNoCycle` et les autres contrôles du run la lèvent.
+- `catch (RunFailedException)` : `FailDataJobsAsync` (data_job non terminés à `Failed`) ; le run n'est pas repris.
+- `catch (Exception)` : `RequeueRunningDataJobsAsync` (data_job `Running` repassés à `Queued`) ; le `finally` détache ensuite le runner et le scheduler reprend le run.
+- La mise à jour d'état ne lève jamais (`RunStateHandler`) : le désenregistrement a toujours lieu.
+- Région 6 : l'erreur est journalisée en `Error` et relancée après la fermeture de la session de storage ; elle suit la même règle.
+- `FailDataJobsAsync`, `RequeueRunningDataJobsAsync` et `ClearRunnerAsync` sont regroupées dans `ModelJobStateRepository` (HpcLite.Domain, à côté de `SqlConnectionFactory`) ; les copies du scheduler et du runner sont supprimées. Choix assumé (repository dans le domaine), repris par le ticket REFACTO.
+
+### Critères d'acceptation
+
+- [ ] Une `RunFailedException` laisse le run à `Failed`, sans redistribution.
+- [ ] Une erreur système repasse les `data_job` `Running` à `Queued` et le run est repris par un autre runner.
+- [ ] Les `data_job` déjà terminés gardent leur état.
+- [ ] Le runner revient à `idle` dans tous les cas, même si la mise à jour d'état échoue.
+
+### Tests (simulés)
+
+`RunStateHandlerTests` : la mise à jour est appelée ; si elle lève une exception, celle-ci est journalisée et n'est pas propagée.
+
+Code de référence : `hpclite-domain/`, `runner/Services/RunStateHandler.cs`, `runner/tests/RunStateHandlerTests.cs`, extraits dans `runner/MODIFICATIONS.md`.
+
+### Risques connus
+
+- Une erreur système durable relance le run sans fin : voir ticket LIMITE.
+- Les jobs déjà soumis à XGrid par le runner défaillant ne sont pas annulés ; le runner suivant les soumet à nouveau (sujet de l'annulation d'un job).
+
+Hors périmètre : erreurs antérieures à l'enregistrement du runner (`settings.json` illisible).
+
+---
+
+## BUG-DISPATCH — Dispatch light bloqué quand l'agent HpcLite est injoignable
+
+### Constat
+`JobListenerService` (scheduler) appelle `lightDispatcher` puis `gridDispatcher`, au démarrage et dans `ListenLoopAsync`. Quand l'agent est injoignable, `GridJobDispatchService.TryDispatchAllPendingAsync` ne rend jamais la main : l'appel échoue, le rollback remet le `model_job` et le runner dans leur état initial, le tour suivant les reprend. Au démarrage, le light passe une fois, puis `ListenLoopAsync` ne démarre jamais : aucun NOTIFY ni poll n'est traité, et les tâches light des jobs créés ensuite restent `Submitted`, même sans lien avec le job grille.
+
+### Attendu
+Les dispatchs grille et light sont indépendants (aucun `model_job` commun) : un dispatch bloqué ne bloque pas l'autre. Le comportement de la boucle grille ne change pas : tant que l'agent est injoignable, l'erreur est journalisée à chaque tentative.
+
+### Code (`JobListenerService`)
+Une boucle par dispatcher, chacune avec sa connexion LISTEN et son poll :
+```csharp
+protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+    Task.WhenAll(
+        RunDispatchLoopAsync(lightDispatcher.TryDispatchAllPendingAsync, stoppingToken),
+        RunDispatchLoopAsync(gridDispatcher.TryDispatchAllPendingAsync, stoppingToken));
+
+private async Task RunDispatchLoopAsync(Func<Task> dispatch, CancellationToken stoppingToken)
+{
+    // Initial dispatch on startup: pick up any jobs submitted while the Scheduler was down
+    await dispatch();
+
+    while (!stoppingToken.IsCancellationRequested)
+    {
+        try
+        {
+            await ListenLoopAsync(dispatch, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            break;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[JobListener] LISTEN connection lost — reconnecting in 5s");
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+    }
+}
+```
+`ListenLoopAsync` reçoit `Func<Task> dispatch` ; connexion, LISTEN et log inchangés ; la boucle devient :
+```csharp
+while (!ct.IsCancellationRequested)
+{
+    await conn.WaitAsync(TimeSpan.FromSeconds(_pollIntervalSeconds), ct);
+    await dispatch();
+}
+```
+Chaque dispatcher garde son `SemaphoreSlim`. Le scheduler ouvre deux connexions LISTEN au lieu d'une.
+
+### Test (manuel)
+Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente ; créer ensuite un nouveau job avec une tâche light : l'erreur « Agent unreachable » est journalisée en boucle et la tâche light du nouveau job passe à `Running` puis `Finished`.
+
+---
+
+## LIMITE (backlog) — Nombre maximal de remises en file d'un run
+
+### Constat
+
+Après le BUG, une erreur système remet le run en file. Si elle persiste (partage réseau durablement inaccessible, par exemple), le run est redistribué indéfiniment et occupe les runners.
+
+### Attendu
+
+- Compteur de remises en file sur le `model_job` (colonne `requeue_count`, 0 par défaut), incrémenté par `RequeueRunningDataJobsAsync`.
+- Au-delà d'un maximum configurable (`RunnerSettings:MaxRequeueCount`), le run passe à `Failed` au lieu d'être remis en file.
+- Le compteur et la raison de l'échec sont journalisés.
+
+### Critères d'acceptation
+
+- [ ] Après N remises en file, le run passe à `Failed`.
+- [ ] Un run repris avec succès n'est pas affecté.
+
+---
+
+## REFACTO (backlog) — Infrastructure HpcLite séparée du domaine
+
+### Constat
+
+`Styx.Application.HpcLite.Domain`, partagé par tous les projets HpcLite, contient de l'accès aux données : `SqlConnectionFactory` et, depuis le BUG, `ModelJobStateRepository`. Le domaine dépend donc de Dapper et Npgsql. Chaque projet HpcLite garde par ailleurs ses propres repositories, avec des requêtes qui se recoupent.
+
+### Attendu
+
+- Nouveau projet `Styx.Application.HpcLite.Infrastructure`, référencé par le scheduler, l'agent si besoin, et le runner.
+- Y déplacer `SqlConnectionFactory`, `ModelJobStateRepository` et les autres requêtes partagées entre scheduler et runner.
+- `Styx.Application.HpcLite.Domain` ne contient plus que des modèles et des interfaces, sans dépendance à Dapper ni Npgsql.
+- Aucun changement de comportement.
+
+### Critères d'acceptation
+
+- [ ] `Styx.Application.HpcLite.Domain` ne référence plus Dapper ni Npgsql.
+- [ ] Aucune requête SQL en double entre scheduler et runner.
+- [ ] Build et tests verts ; scheduler, agent et runner fonctionnent comme avant.
+
+---
+
+## TS1 — SgConnect hors de l'API et de la base
+
+Ordre de livraison :
+1. **Runner** : `XGridContext` construit à partir de la section `SgConnect` du `appsettings.json` du runner (`Scope`, `Environment`) ; `ClientId` et `ClientSecret` lus dans `SGCONNECT_CLIENT_ID` et `SGCONNECT_CLIENT_SECRET` (déjà géré par `XGridContext`). Les valeurs de `settings.json` ne sont plus lues.
+2. **API** : suppression de `TechnicalSettings.SgConnect`, `SgConnectConfig` et `SettingsBuilder.BuildSgConnectConfig` (identifiants en dur) ; colonnes `sg_connect_*` retirées des requêtes de `XgridSettingsRepository`.
+3. **Base** : suppression des quatre colonnes `sg_connect_*` de `model_job_xgrid_settings`.
+4. **Exploitation** : renouveler le secret, poser les deux variables sur les machines HpcLite, supprimer les anciens `settings.json` du partage.
+
+Tests : erreur explicite si l'identifiant ou le secret manque (déjà dans `XGridContext`) ; `settings.json` et la table ne contiennent plus aucun identifiant.
+
+Extraits : `runner/MODIFICATIONS.md`.
+
+## TS2 — Chemins des packages dans les paramètres techniques (API)
+
+Les paramètres techniques sont déjà enregistrés en base dans le POC (`model_job_xgrid_settings`). Reste la partie XCat.
+
+Les colonnes `binaries_*` existantes sont conservées : elles indiquent quel exe sera lancé. Les zips servent à envoyer la dernière version des exes si nécessaire. Ce sont deux informations distinctes (confirmé par l'équipe modèle).
+
+### Base : colonnes à créer
+```sql
+ALTER TABLE public.model_job_xgrid_settings
+  ADD COLUMN IF NOT EXISTS model_zip      character varying(500) COLLATE pg_catalog."default",
+  ADD COLUMN IF NOT EXISTS aggregator_zip character varying(500) COLLATE pg_catalog."default";
+```
+Colonnes nullables : les lignes existantes n'ont pas de valeur.
+
+### Code (API)
+Les chemins sont calculés à la préparation du job, au même endroit que les SessionType, avec les mêmes données d'entrée. L'API ne vérifie pas que les zips existent : c'est le runner qui le fait (T3).
+
+**Constantes** : `CommonFiles.ModelZip = "omenmodel.zip"` et `CommonFiles.AggregatorZip = "aggregator.zip"`.
+
+**Lecture de `aggregatorPath`** (avancée depuis XCat T1)
+- `IFileManager.ReadAggregatorPath(string configXmlPath)` : reprend le code privé de `XGridSessionTypeBuilder`.
+- `XGridSessionTypeBuilder` : `BuildAggregationSessionTypeFromAggregatorPath(aggregatorPath, aggregatorRootPath, aggregBinary)` rendue publique ; `BuildAggregationSessionType(configXmlPath, …)` et `ReadAggregatorPath` supprimées.
+
+**`AbsJobDependenciesBuilder.ConfigureXGrid`**
+- `fileManager.FileExists(BaseWorkFolders.ConfigXmlPath)` (même erreur qu'aujourd'hui), puis `aggregatorPath = fileManager.ReadAggregatorPath(BaseWorkFolders.ConfigXmlPath)`, lu une seule fois ;
+- SessionType d'agrégation calculé à partir de `aggregatorPath` ;
+- `ModelZip = Path.Combine(BaseWorkFolders.OmenLaunchFolder, CommonFiles.ModelZip)` (`OmenLaunchFolder` : dossier des nouveaux exes poussés vers la grille, renseigné pour toutes les familles) ;
+- `AggregatorZip = Path.Combine(Path.GetDirectoryName(aggregatorPath)!, CommonFiles.AggregatorZip)` ;
+- `XGridSettingsFromJob` : nouvelles propriétés `required` `ModelZip` et `AggregatorZip`.
+
+**`TechnicalSettings` / `SettingsBuilder`** (`Styx.Domain.HpcLite.Model`)
+- `TechnicalSettings` : nouvelle propriété `Packages` de type `PackagesConfig` (`ModelZip`, `AggregatorZip`).
+- `Build(id, modelJobId, runSessionType, aggregSessionType, modelZip, aggregatorZip)` ; `BuildPackages(modelZip, aggregatorZip)` sans valeur par défaut.
+- `BuildDefault` supprimé.
+
+**`JobOrchestrator.SubmitJobAsync`** (étape 4) : appel direct à `Build` avec `job.XGridSettings`. Supprimer la branche `applinx.UseDefaultSessionTypes()`, ainsi que `UseDefaultSessionTypes`, `GetDefaultRunSessionType` et `GetDefaultAggSessionType` dans `IApplinxProperties`, et leurs clés de configuration.
+
+**`XgridSettingsRepository`** : ajout des deux colonnes dans l'insertion, l'upsert et la lecture (`Map(row)`).
+
+### Test (manuel)
+Lancer un run, puis exécuter `SELECT model_zip, aggregator_zip FROM model_job_xgrid_settings WHERE model_job_id = …` : les deux chemins attendus sont présents.
+
+## TS3 — Le runner lit ses paramètres techniques en base
+
+Préalables : TS1 et TS2. Le runner référence `Styx.Infrastructure`.
+
+### Où
+`Program.cs` du runner, **avant `.Build()`** : les `JobContext` RUN et AGG sont enregistrés dans `ConfigureServices` à partir de ces paramètres. Le conteneur n'existe pas encore : le repository est instancié à la main, avec la même `connectionString` que celle passée ensuite à `SqlConnectionFactory`.
+
+```csharp
+// 2 bis. Paramètres techniques lus en base (TS3) — avant la construction du host
+var technicalSettings = await LoadTechnicalSettingsAsync(connectionString, inputs.JobSettings.MainJob.Id);
+```
+
+```csharp
+static async Task<TechnicalSettings> LoadTechnicalSettingsAsync(string connectionString, long modelJobId)
+{
+    var settingsRepository = new XgridSettingsRepository(
+        new Styx.Infrastructure.Factories.SqlConnectionFactory(connectionString));
+
+    var settings = await settingsRepository.GetByModelJobIdAsync(modelJobId);
+    if (settings is not null)
+        return settings;
+
+    var modelJobRepository = new ModelJobStateRepository(new SqlConnectionFactory(connectionString));
+    await modelJobRepository.FailDataJobsAsync(modelJobId);
+    throw new RunFailedException($"Technical settings not found for model_job={modelJobId}");
+}
+```
+
+### Remplacements de `inputs.TechnicalSettings`
+- `JobContext` RUN : `technicalSettings.MetadataRun.ToSessionMetaData(...)` ;
+- `JobContext` AGG : `technicalSettings.MetadataAgg.ToSessionMetaData(...)` ;
+- `omenBinary = technicalSettings.Binaries.OmenBinary` ; `aggregBinary = technicalSettings.Binaries.AggregBinary` ;
+- `ConcurrentStorageAndRun` : remplacer la lecture à la racine de `SchedulerRequest` (toujours `false`) par `technicalSettings.ConcurrentStorageAndRun` ; sans effet tant que XGrid n'a pas implémenté le mode concurrent ;
+- supprimer la ligne commentée `XGridContext(inputs.TechnicalSettings.SgConnect)` (reste de TS1).
+
+`technicalSettings.Packages` n'est pas encore utilisé : il sert à XCat T3.
+
+### Ligne absente
+L'erreur survient avant le `try` et avant l'enregistrement du runner : ni le `catch (RunFailedException)` (BUG) ni le `finally` ne s'appliquent. Les data_jobs sont encore `Queued` avec `runner_id` NULL ; une simple exception ferait relancer le run sans fin par le scheduler. Le helper passe donc lui-même les data_jobs à `Failed` avant de lever l'exception.
+
+### À vérifier à l'implémentation
+- Nom et retour de la méthode de lecture de `XgridSettingsRepository` (supposé : `GetByModelJobIdAsync`, `null` si absente).
+- Deux `SqlConnectionFactory` (`Styx.Infrastructure.Factories` et HpcLite) : alias `using` si nécessaire.
+
+### Test (manuel)
+- Run normal : les `JobContext` et les binaires viennent de la base (modifier une valeur en base et la retrouver dans les journaux du runner).
+- Ligne supprimée en base : les data_jobs passent à `Failed`, le runner s'arrête avec le message explicite, le run n'est pas relancé.
+
+## TS4 — Retirer `TechnicalSettings` de `settings.json`
+
+- Préalable : TS3 déployé sur toutes les machines.
+- L'API n'écrit plus la section ; `SettingsFile` perd sa propriété `TechnicalSettings` et les classes qui ne servaient qu'à elle sont supprimées.
+- Fin : le `settings.json` ne contient plus que `JobSettings`.
+
+---
+
+## XCat T1 — Déplacer le calcul des paramètres de packages dans XGC
+
+| Depuis | Vers |
+|---|---|
+| `Styx.Infrastructure/Builders/XGridPackageSettingsBuilder.cs` | `XGC/Naming/XGridPackageSettingsBuilder.cs` (namespace `…XGridCatalog.Naming`) |
+
+Préalable : TS2. Ce ticket se limite au déplacement de la classe ; mettre à jour les `using` des appelants (`AbsJobDependenciesBuilder.ConfigureXGrid`).
+- Tests :
+  - `BuildRunSessionType` par famille de job ; `BuildModelZipFile` (fonctions pures) ;
+  - `BuildAggregatorSessionType` et `BuildAggregatorZipFile` lisent le `config.xml` (`XDocument.Load`) : tests avec un `config.xml` temporaire. Cas : `dotnetcore8.0\v3.0.0\OmenAggregatorLaunch.exe`, `framework4.7.2\V1.0.5.2\OmenAggregatorLaunch.exe` ; erreurs : `aggregatorPath` absent, hors racine, ne se termine pas par `AggregBinary`, version vide.
+- Fin : `settings.json` identique avant et après.
+
+## XCat T3 — Catalogue et déploiement côté runner (fonction désactivée)
+
+Préalables : BUG, TS2 et TS3.
+
+**Base de données** : `database/001_xcat_packages.sql` ; `ModelPackageId` et `AggregatorPackageId` (nullables) sur `ModelJob`.
+
+| Dossier XGC | Fichier |
+|---|---|
+| `Packages/` | `PackageType`, `PackageDefinition`, `RunPackages`, `PackageHash` |
+| `Packages/` | `RunPackagesFactory` (nouveau) : `Create(modelSessionType, modelZip, aggSessionType, aggZip)`, vérifie les zips (`FileExists`) et calcule les empreintes (`OpenRead`) |
+| `Interfaces/` | `IPackageCatalog`, `IPackageDeployer` |
+| `Catalog/` | `PackageCatalogRepository` (style `XgridSettingsRepository` : `SqlConnectionFactory`, interface `IPackageCatalog`), `ModelJobPackages` |
+| `Publishing/` | `PackagePublisher` |
+| racine | `XCatOptions` (`Enabled`, `false` par défaut), `XCatServiceCollectionExtensions` |
+
+**Runner (`Program.cs`)**
+- `ConfigureServices` : `AddXCat(options)` ; `SqlConnectionFactory` de `Styx.Infrastructure.Factories` et `IFileManager` doivent être enregistrés (le premier est aussi nécessaire à TS3).
+- Région « 1 bis) Packages », entre « Data Initialization » et « Storage », si `XCat:Enabled` vaut `true` : `RunPackagesFactory.Create(MetadataRun.SessionType, Packages.ModelZip, MetadataAgg.SessionType, Packages.AggregatorZip)` à partir des `TechnicalSettings` lus en base (TS3), puis `PackagePublisher.PublishAsync(modelJobId, packages, ct)`.
+- Zip ou paramètre manquant (`FileNotFoundException`, `ArgumentException`) : relancé en `RunFailedException`, le run passe à `Failed`. Erreur XGrid ou base : erreur système, le run est remis en file (BUG).
+
+**Tests** : `PackagePublisherTests` (déployeurs factices), `RunPackagesFactoryTests` (`IFileManager` simulé). Hors build : `PackageCatalogRepositoryTests`.
+
+## XCat T4 — Déploiement sur Azure via l'API XGrid (activation)
+
+- Préalable : réponses de l'équipe XGrid (`services`, `link`, `version`, taille, timeout, écrasement pendant un run, contraintes sur les noms).
+- `Deployment/XGridPackageDeployer.cs` : `Platform = "Azure"`, appel `deploy`, puis `link` au premier déploiement d'un nom.
+- Authentification : `HttpClient` construit avec `SgConnectAuthHandler` et `SgConnectTokenProvider` de XGrid-Client (si publics), à partir des mêmes paramètres SgConnect que `XGridContext`. `XGridClient` n'est pas modifié.
+- `Deployment/PackageDeploymentException.cs`.
+- Runner : `services.AddXGridPackageDeployer(authHandler, xcatOptions)` (gestionnaire authentifié construit à partir des paramètres SgConnect).
+- Activation : `XCat:Enabled` à `true`.
+- Tests : `XGridPackageDeployerTests` (faux `HttpMessageHandler`).
+
+## XCat T5 — Déploiement sur Symphony
+
+À rédiger quand les informations sur les scripts seront disponibles : seconde implémentation de `IPackageDeployer`, `Platform = "Symphony"`.
