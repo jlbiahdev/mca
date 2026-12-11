@@ -11,7 +11,11 @@ Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests 
    - **REFACTO** (backlog, sans dépendance) — infrastructure HpcLite séparée du domaine.
    - **BUG-DISPATCH** (sans dépendance) — le dispatch light est bloqué quand l'agent HpcLite est injoignable.
 2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`. *(Terminés le 11/12.)*
-3. **LOGS** — le chemin des logs NLog est lu dans l'appsettings de chaque environnement.
+3. **Epic « Configuration par environnement »**, à réaliser avant XCat (plus rien ne sera codé sur le POC après XCat) :
+   - **SETTINGS** — 4 niveaux de configuration, valeurs personnelles hors du dépôt ;
+   - **LOGS** — le chemin des logs NLog est lu dans la configuration ;
+   - choix du runner par machine et agent sans `LaunchEnvironment` (ticket GitLab, lié à #69) ;
+   - #69 — suppression de `LaunchEnvironment` (avec #68).
 4. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
 
 Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 bascule le runner sur la base, TS4 retire la section du fichier. L'API et le runner peuvent donc être déployés séparément.
@@ -133,6 +137,120 @@ Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente 
 
 ---
 
+## SETTINGS — Configuration par environnement, valeurs personnelles hors du dépôt
+
+Epic « Configuration par environnement » : SETTINGS, puis LOGS, puis le choix du runner par machine, puis #69.
+
+### Constat
+- Chaque développeur modifie des fichiers versionnés (`nlog.config`, appsettings) pour son poste et oublie de les remettre en état avant le merge.
+- Aucun mécanisme d'environnement commun : clé maison `LaunchEnvironment` (Agent `Local`, Runner `Test`, API `Local`/`Test`) ; un seul fichier d'environnement (`appsettings.Test.json` de l'API) ; le `DOTNET_ENVIRONMENT = 'Test'` des `.psd1` n'est posé que par `run_all.ps1`. Sur le POC, les composants tournent en `Production`.
+- Les fichiers de base contiennent des valeurs propres à une machine (`Runner.ServerId = "<poste>.local-runner-01"` dans TaskFlow.Runner).
+
+### Attendu
+Deux environnements : **Development** (poste local) et **Int** (intégration / POC). Quatre niveaux, chacun avec un rôle fixe :
+
+| Niveau | Contenu | Versionné |
+|---|---|---|
+| `nlog.config` | Structure des logs ; le dossier est lu dans la configuration. Jamais modifié pour un usage local. | oui |
+| `appsettings.json` | Valeurs communes à tous les environnements, sans nom de machine ni d'utilisateur | oui |
+| `appsettings.Development.json` / `appsettings.Int.json` | Valeurs propres à un environnement | oui |
+| user-secrets | Valeurs personnelles du développeur (aujourd'hui : son dossier de logs) | non |
+
+Un développeur règle son poste une fois ; aucun fichier du dépôt n'est modifié.
+
+### Code
+
+**1. `.csproj` des 5 projets : identifiant user-secrets**
+```xml
+<PropertyGroup>
+  <UserSecretsId>styx-hpclite-scheduler</UserSecretsId>   <!-- styx-hpclite-agent, styx-hpclite-runner, styx-taskflow-runner, styx-webapi -->
+</PropertyGroup>
+```
+
+**2. `Properties/launchSettings.json` des 5 projets : environnement du debug VS**
+```json
+"environmentVariables": {
+  "DOTNET_ENVIRONMENT": "Development",
+  "ASPNETCORE_ENVIRONMENT": "Development"
+}
+```
+
+**3. Runner HpcLite, `Program.cs` : configuration construite à la main**
+Remplacer la construction actuelle de `configuration` par :
+```csharp
+var environmentName = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? Environments.Production;
+
+var configurationBuilder = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: false)
+    .AddJsonFile($"appsettings.{environmentName}.json", optional: true);
+
+if (environmentName == Environments.Development)
+    configurationBuilder.AddUserSecrets<Program>(optional: true);
+
+var configuration = configurationBuilder
+    .AddEnvironmentVariables()
+    .Build();
+```
+`SetBasePath(AppContext.BaseDirectory)` : l'agent lance le runner depuis le dossier de l'exe, mais le debug VS ou un lancement manuel peut partir d'ailleurs.
+API, Scheduler, Agent, TaskFlow.Runner : rien à coder, `WebApplication.CreateBuilder` / `Host.CreateDefaultBuilder` chargent déjà ces sources dans cet ordre (à vérifier pour chacun).
+
+**4. TaskFlow.Runner : `ServerId` calculé à partir du nom de la machine**
+- `appsettings.json` : supprimer `Runner.ServerId`.
+- Là où `ServerId` est lu :
+```csharp
+var serverId = string.IsNullOrWhiteSpace(settings.ServerId)
+    ? $"{Environment.MachineName}.runner-01"
+    : settings.ServerId;
+```
+La clé reste possible pour forcer une valeur. Aucun développeur n'a rien à configurer ; le POC obtient un identifiant propre à sa machine.
+
+**5. Fichiers d'environnement**
+- API : `appsettings.Test.json` est renommé `appsettings.Int.json` (valeurs du POC). Les valeurs propres au poste quittent `appsettings.json` pour `appsettings.Development.json`.
+- Agent : supprimer `appsettings.Development.json` (il répète le `Logging` du fichier de base).
+- Scheduler, `appsettings.json` : `"CallbackUrl": "http://localhost:5100/taskflow/taskState"` (`https` → `http` : Kestrel n'écoute qu'en `http` sur 5100).
+
+**6. `devops/config/*.psd1`**
+```powershell
+# dev.psd1
+DOTNET_ENVIRONMENT     = 'Development'
+ASPNETCORE_ENVIRONMENT = 'Development'
+# int.psd1
+DOTNET_ENVIRONMENT     = 'Int'
+ASPNETCORE_ENVIRONMENT = 'Int'
+```
+
+**7. Poste de dev : une fois par développeur** (depuis la racine du dépôt)
+```powershell
+$root = "src/backend"
+foreach ($p in "Styx.Application.HpcLite/Scheduler",
+               "Styx.Application.HpcLite/Agent",
+               "Styx.Application.HpcLite/Runner",
+               "Styx.Application.TaskFlow/runner",
+               "Styx.WebApi") {
+    dotnet user-secrets set "Logs:Directory" "<dossier>" --project "$root/$p"
+}
+```
+
+**8. Machine POC : une fois, en administrateur**
+```powershell
+[Environment]::SetEnvironmentVariable('DOTNET_ENVIRONMENT', 'Int', 'Machine')
+[Environment]::SetEnvironmentVariable('ASPNETCORE_ENVIRONMENT', 'Int', 'Machine')
+# puis redémarrer les services et le site IIS
+```
+Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
+
+### À vérifier à l'implémentation
+- Où et comment TaskFlow.Runner lit `ServerId` (point 4).
+- Chargement des user-secrets en `Development` par chaque composant hébergé (point 3).
+
+### Test (manuel)
+1. Poste de dev, profil VS : chaque composant démarre en `Development` et lit ses user-secrets ; `git status` ne montre aucune modification.
+2. Un autre développeur récupère la branche sans rien configurer : les composants démarrent, les logs vont dans le dossier de repli, TaskFlow.Runner s'identifie avec le nom de sa machine.
+3. POC : variable posée, services redémarrés, chaque composant lit `appsettings.Int.json`.
+
+---
+
 ## LOGS — Chemin des logs NLog lu dans l'appsettings
 
 ### Constat
@@ -141,8 +259,8 @@ Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente 
 - Aucun script de déploiement ne pose `DOTNET_ENVIRONMENT` : sur le POC, les composants tournent en `Production` et ne lisent que `appsettings.json`. Seule l'API a un fichier par environnement (`appsettings.Test.json`) ; les autres composants gardent leurs valeurs propres à une machine dans le fichier de base.
 
 ### Attendu
-- Le dossier des logs est le paramètre `Logs.Directory` de l'appsettings de chaque environnement :
-  - `appsettings.Development.json` : poste du développeur ;
+- Le dossier des logs est le paramètre `Logs.Directory` (voir SETTINGS pour les niveaux de configuration) :
+  - poste du développeur : user-secrets, valeur personnelle hors du dépôt ; `appsettings.Development.json` ne contient pas de `Logs.Directory` ;
   - `appsettings.Int.json` : POC aujourd'hui, int ensuite.
 - Chaque machine choisit son fichier avec la variable `DOTNET_ENVIRONMENT` (mécanisme natif .NET, identique sous Windows et sous Linux), plus `ASPNETCORE_ENVIRONMENT` pour l'API.
 - Clé absente : les logs vont dans `C:\ProgramData\Styx\<composant>\logs` (`${specialfolder:folder=CommonApplicationData}`), jamais dans `${basedir}` (`bin\`, vidé à chaque recompilation).
@@ -150,7 +268,7 @@ Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente 
 
 ### Code (pour chaque composant)
 
-**appsettings.{Env}.json**
+**appsettings.Int.json** (POC) ; poste de dev : `dotnet user-secrets set "Logs:Directory" "<dossier>"` (voir SETTINGS)
 ```json
 "Logs": { "Directory": "<dossier des logs>" }
 ```
@@ -182,7 +300,7 @@ Sur chaque machine, une fois : `DOTNET_ENVIRONMENT=Int` en variable système (et
 - `Program.cs` de l'agent : où le logger est créé par rapport à la configuration.
 
 ### Test (manuel)
-1. Poste de dev (`Development`) : chaque composant écrit dans le `Logs.Directory` de son `appsettings.Development.json`.
+1. Poste de dev (`Development`) : chaque composant écrit dans le `Logs.Directory` de ses user-secrets ; sans user-secret, dans le dossier de repli. `git status` ne montre aucune modification.
 2. Clé retirée : les logs vont dans `C:\ProgramData\Styx\<composant>\logs`.
 3. Le lendemain (ou après un changement de date) : l'archive est dans `<dossier des logs>/archive`, avec le nom du composant.
 4. POC : variable posée et services redémarrés, chaque composant écrit dans le dossier de son `appsettings.Int.json`.
