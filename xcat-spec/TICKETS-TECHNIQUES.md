@@ -10,8 +10,9 @@ Assembly du catalogue : `Styx.Infrastructure.XGridCatalog`, notée `XGC`. Tests 
    - **LIMITE** (backlog, après le BUG) — nombre maximal de remises en file.
    - **REFACTO** (backlog, sans dépendance) — infrastructure HpcLite séparée du domaine.
    - **BUG-DISPATCH** (sans dépendance) — le dispatch light est bloqué quand l'agent HpcLite est injoignable.
-2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`.
-3. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
+2. **TS1 à TS4** — les paramètres techniques quittent `settings.json`. *(Terminés le 11/12.)*
+3. **LOGS** — le chemin des logs NLog est lu dans l'appsettings de chaque environnement.
+4. **XCat T1, T3, T4**, puis T5 plus tard. L'ancien XCat T2 (chemins des zips dans `settings.json`) est absorbé par TS2.
 
 Migration sans rupture : l'API écrit déjà en base et dans le fichier ; TS3 bascule le runner sur la base, TS4 retire la section du fichier. L'API et le runner peuvent donc être déployés séparément.
 
@@ -129,6 +130,62 @@ Chaque dispatcher garde son `SemaphoreSlim`. Le scheduler ouvre deux connexions 
 
 ### Test (manuel)
 Agent HpcLite arrêté, scheduler et TaskFlow lancés, un job grille en attente ; créer ensuite un nouveau job avec une tâche light : l'erreur « Agent unreachable » est journalisée en boucle et la tâche light du nouveau job passe à `Running` puis `Finished`.
+
+---
+
+## LOGS — Chemin des logs NLog lu dans l'appsettings
+
+### Constat
+- Les `nlog.config` du Scheduler, de l'Agent et du Runner fixent le chemin des logs en dur. Celui du scheduler pointe vers un partage qui inclut l'environnement et l'utilisateur (`…/logs/dev/lcl/<utilisateur>/scheduler-${shortdate}.log`).
+- Le même fichier contient deux copier-coller venant de l'agent : l'archive s'appelle `agent-{#}.log` et se trouve dans `${basedir}/logs/archive`, ailleurs que les logs ; la source EventLog est « HpcLite Agent ».
+- Aucun script de déploiement ne pose `DOTNET_ENVIRONMENT` : sur le POC, les composants tournent en `Production` et ne lisent que `appsettings.json`. Seule l'API a un fichier par environnement (`appsettings.Test.json`) ; les autres composants gardent leurs valeurs propres à une machine dans le fichier de base.
+
+### Attendu
+- Le dossier des logs est le paramètre `Logs.Directory` de l'appsettings de chaque environnement :
+  - `appsettings.Development.json` : poste du développeur ;
+  - `appsettings.Int.json` : POC aujourd'hui, int ensuite.
+- Chaque machine choisit son fichier avec la variable `DOTNET_ENVIRONMENT` (mécanisme natif .NET, identique sous Windows et sous Linux), plus `ASPNETCORE_ENVIRONMENT` pour l'API.
+- Clé absente : les logs vont dans `C:\ProgramData\Styx\<composant>\logs` (`${specialfolder:folder=CommonApplicationData}`), jamais dans `${basedir}` (`bin\`, vidé à chaque recompilation).
+- Logs et archives sont dans le même dossier ; chaque composant écrit sous son propre nom.
+
+### Code (pour chaque composant)
+
+**appsettings.{Env}.json**
+```json
+"Logs": { "Directory": "<dossier des logs>" }
+```
+
+**nlog.config** (exemple du scheduler)
+```xml
+fileName="${configsetting:item=Logs.Directory:default=${specialfolder:folder=CommonApplicationData}/Styx/HpcLite.Scheduler/logs}/scheduler-${shortdate}.log"
+archiveFileName="${configsetting:item=Logs.Directory:default=${specialfolder:folder=CommonApplicationData}/Styx/HpcLite.Scheduler/logs}/archive/scheduler-{#}.log"
+```
+- Source EventLog : « HpcLite Scheduler » (respectivement « HpcLite Agent », « HpcLite Runner »).
+- Le séparateur de clé de `${configsetting}` est le point (`Logs.Directory`), pas `:`.
+
+**Program.cs** : NLog reçoit la configuration avant de lire `nlog.config`, sinon `${configsetting}` renvoie une valeur vide.
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+
+var logger = LogManager.Setup()
+    .SetupExtensions(e => e.RegisterConfigSettings(builder.Configuration))
+    .LoadConfigurationFromFile("nlog.config")
+    .GetCurrentClassLogger();
+```
+Agent et Runner : même principe, avec l'`IConfiguration` construite au début de leur `Program.cs`. `RegisterConfigSettings` vient de `NLog.Extensions.Logging`, déjà présent avec `UseNLog()`.
+
+### Déploiement
+Sur chaque machine, une fois : `DOTNET_ENVIRONMENT=Int` en variable système (et `ASPNETCORE_ENVIRONMENT=Int` pour l'API), puis redémarrage des services. Le runner en hérite par l'agent. Sous Linux, la même variable s'écrira dans l'unité systemd.
+
+### À vérifier à l'implémentation
+- Runner : sa configuration est construite à la main avant l'hôte ; elle doit charger `appsettings.{Environnement}.json` en plus de `appsettings.json`, sinon la variable reste sans effet.
+- `Program.cs` de l'agent : où le logger est créé par rapport à la configuration.
+
+### Test (manuel)
+1. Poste de dev (`Development`) : chaque composant écrit dans le `Logs.Directory` de son `appsettings.Development.json`.
+2. Clé retirée : les logs vont dans `C:\ProgramData\Styx\<composant>\logs`.
+3. Le lendemain (ou après un changement de date) : l'archive est dans `<dossier des logs>/archive`, avec le nom du composant.
+4. POC : variable posée et services redémarrés, chaque composant écrit dans le dossier de son `appsettings.Int.json`.
 
 ---
 
