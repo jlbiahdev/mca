@@ -160,12 +160,14 @@ Un développeur règle son poste une fois ; aucun fichier du dépôt n'est modif
 
 ### Code
 
-**1. `.csproj` des 5 projets : identifiant user-secrets**
+**1. `.csproj` des 5 projets : un identifiant user-secrets partagé**
+Le scheduler a déjà un `UserSecretsId` (GUID) : on le garde et on le reprend tel quel dans les 4 autres projets. Un projet n'a qu'un `UserSecretsId` ; plusieurs projets peuvent partager le même. Chaque composant écrit sous son propre nom (`scheduler-…`, `agent-…`, `runner-…`) : un seul dossier de logs sert aux cinq.
 ```xml
 <PropertyGroup>
-  <UserSecretsId>styx-hpclite-scheduler</UserSecretsId>   <!-- styx-hpclite-agent, styx-hpclite-runner, styx-taskflow-runner, styx-webapi -->
+  <UserSecretsId><GUID du UserSecretsId du scheduler></UserSecretsId>
 </PropertyGroup>
 ```
+Si un projet a déjà un autre `UserSecretsId`, le remplacer par celui du scheduler.
 
 **2. `Properties/launchSettings.json` des 5 projets : environnement du debug VS**
 ```json
@@ -222,15 +224,9 @@ ASPNETCORE_ENVIRONMENT = 'Int'
 
 **7. Poste de dev : une fois par développeur** (depuis la racine du dépôt)
 ```powershell
-$root = "src/backend"
-foreach ($p in "Styx.Application.HpcLite/Scheduler",
-               "Styx.Application.HpcLite/Agent",
-               "Styx.Application.HpcLite/Runner",
-               "Styx.Application.TaskFlow/runner",
-               "Styx.WebApi") {
-    dotnet user-secrets set "Logs:Directory" "<dossier>" --project "$root/$p"
-}
+dotnet user-secrets set "Logs:Directory" "<dossier>" --project src/backend/Styx.Application.HpcLite/Scheduler
 ```
+Une seule commande : les 5 projets partagent le même `UserSecretsId`.
 
 **8. Machine POC : une fois, en administrateur**
 ```powershell
