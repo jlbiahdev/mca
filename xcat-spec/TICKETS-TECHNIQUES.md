@@ -381,7 +381,6 @@ Chaque composant a ses propres fichiers d'environnement, chargés après `appset
 
 - La valeur d'un fichier d'environnement l'emporte sur `appsettings.json` ; aucun fichier versionné n'est modifié pour un usage local.
 - Chaque composant lit son propre fichier : un composant peut écrire ailleurs que les autres en changeant sa seule valeur (vérifié sur le poste de dev pour les 5 composants).
-- Runner HpcLite (projet console) : ses `appsettings.{Environnement}.json` sont déclarés dans le `.csproj` avec `CopyToOutputDirectory`, comme `appsettings.json`, sinon ils ne sont ni dans `bin` ni dans le dossier de déploiement.
 
 ### Déploiement
 - `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` : voir SETTINGS, point 7.
