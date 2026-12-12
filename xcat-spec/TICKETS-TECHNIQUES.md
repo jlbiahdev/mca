@@ -295,6 +295,7 @@ try
 {
     logger.Info("HpcLite Scheduler démarrage...");
     builder.Host.UseWindowsService(...);
+    builder.Host.UseSystemd();   // Scheduler et Agent ; pas l'API (hébergée par IIS)
     // … suite inchangée, sans la ligne var builder = …
 ```
 - **Runner HpcLite** : construire `configuration` (voir SETTINGS, point 3) avant le logger et hors du `try` ; supprimer le bloc « 2. Charger la configuration » du `try`.
@@ -332,6 +333,7 @@ try
     logger.Info("TaskFlow Runner starts...");
 
     builder.Services.AddWindowsService();
+    builder.Services.AddSystemd();
 
     // Contenu actuel de ConfigureServices, avec
     // ctx.Configuration → builder.Configuration et services → builder.Services
@@ -361,12 +363,19 @@ finally
 
 Une erreur survenue avant la création du logger (appsettings absent ou invalide) n'est pas écrite dans le fichier de log ; elle reste visible en console et dans le journal .NET.
 
+**Service Windows et systemd** (Scheduler, Agent, TaskFlow.Runner) : la cible à moyen terme est Linux. `UseSystemd()` / `AddSystemd()` (package `Microsoft.Extensions.Hosting.Systemd`) est ajouté dès maintenant à côté de `UseWindowsService()` / `AddWindowsService()` : chacun est sans effet hors de son système, et en console ou en debug VS l'application garde le comportement console. Dans TaskFlow.Runner, supprimer les commentaires de bascule devenus inutiles (`Program.cs` : bloc « Pour déployer en Windows Service, remplacer UseConsoleLifetime()… », `//.UseConsoleLifetime()` ; `.csproj` : « Décommenter pour déploiement en Windows Service »).
+
 ### Déploiement
 - `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` : voir SETTINGS, point 7.
 - Sur chaque machine, une fois, en administrateur : enregistrer la source EventLog.
 ```powershell
 [System.Diagnostics.EventLog]::CreateEventSource('Styx Backend', 'Application')
 ```
+
+### Linux (moyen terme, sans code dans ce ticket)
+- La cible NLog `EventLog` (source « Styx Backend ») n'existe que sous Windows : la retirer ou la rendre conditionnelle. journald récupère la console d'un service systemd.
+- `${specialfolder:folder=CommonApplicationData}` vaut `/usr/share`, en général non accessible en écriture à un service : `Logs.Directory` est obligatoire dans `appsettings.Int.json` sur une machine Linux.
+- Variable d'environnement : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd (SETTINGS, point 7).
 
 ### À vérifier à l'implémentation
 - TaskFlow.Runner : code non testé, notamment `AddNLogWeb()` sans argument (il doit reprendre la configuration NLog déjà chargée).
