@@ -294,9 +294,6 @@ var logger = LogManager.Setup()
 try
 {
     logger.Info("HpcLite Scheduler démarrage...");
-    // Scheduler et Agent uniquement ; l'API, hébergée par IIS, n'a ni l'un ni l'autre
-    builder.Host.UseWindowsService(...);
-    builder.Host.UseSystemd();
     // … suite inchangée, sans la ligne var builder = …
 ```
 - **Runner HpcLite** : construire `configuration` (voir SETTINGS, point 3) avant le logger et hors du `try` ; supprimer le bloc « 2. Charger la configuration » du `try`.
@@ -364,7 +361,11 @@ finally
 
 Une erreur survenue avant la création du logger (appsettings absent ou invalide) n'est pas écrite dans le fichier de log ; elle reste visible en console et dans le journal .NET.
 
-**Service Windows et systemd** (Scheduler, Agent, TaskFlow.Runner) : la cible à moyen terme est Linux. `UseSystemd()` / `AddSystemd()` est ajouté dès maintenant à côté de `UseWindowsService()` / `AddWindowsService()` : chacun est sans effet hors de son système, et en console ou en debug VS l'application garde le comportement console. Package à ajouter au `.csproj` de ces trois projets, dans la même version que `Microsoft.Extensions.Hosting.WindowsServices` (sinon CS1929 : le compilateur trouve l'extension Kestrel `UseSystemd(KestrelServerOptions)`) :
+**Service Windows et systemd** (Scheduler, Agent, TaskFlow.Runner) : la cible à moyen terme est Linux. `UseSystemd()` / `AddSystemd()` est ajouté dès maintenant à côté de `UseWindowsService()` / `AddWindowsService()` (l'API, hébergée par IIS, n'a ni l'un ni l'autre) :
+- Scheduler et Agent : `builder.Host.UseSystemd();` juste après `builder.Host.UseWindowsService(...)` ;
+- TaskFlow.Runner : `builder.Services.AddSystemd();` juste après `builder.Services.AddWindowsService();` (déjà dans le code ci-dessus).
+
+Chacun est sans effet hors de son système ; en console ou en debug VS, l'application garde le comportement console. Package à ajouter au `.csproj` de ces trois projets, dans la même version que `Microsoft.Extensions.Hosting.WindowsServices` (sinon CS1929 : le compilateur trouve l'extension Kestrel `UseSystemd(KestrelServerOptions)`) :
 ```xml
 <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="8.0.1" />
 ```
