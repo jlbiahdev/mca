@@ -177,35 +177,30 @@ Si un projet a déjà un autre `UserSecretsId`, le remplacer par celui du schedu
 }
 ```
 
-**3. Runner HpcLite, `Program.cs` : configuration construite à la main**
-Remplacer la construction actuelle de `configuration` par :
+**3. Construction de la configuration, par composant**
+Scheduler et Agent : rien à faire, `WebApplication.CreateBuilder` charge déjà `appsettings.json`, `appsettings.{Environnement}.json`, les user-secrets (en `Development`), les variables d'environnement et les arguments.
+
+Runner HpcLite, `Program.cs` : la configuration est construite à la main et ne lit pas le fichier d'environnement. Ajouter la ligne `appsettings.{environmentName}.json` :
 ```csharp
 var environmentName = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? Environments.Production;
-
-var configurationBuilder = new ConfigurationBuilder()
-    .SetBasePath(AppContext.BaseDirectory)
+var configuration = new ConfigurationBuilder()
     .AddJsonFile("appsettings.json", optional: false)
-    .AddJsonFile($"appsettings.{environmentName}.json", optional: true);
-
-if (environmentName == Environments.Development)
-    configurationBuilder.AddUserSecrets<Program>(optional: true);
-
-var configuration = configurationBuilder
+    .AddJsonFile($"appsettings.{environmentName}.json", optional: true)
     .AddEnvironmentVariables()
+    .AddUserSecrets<Program>(optional: true)
     .Build();
 ```
-`SetBasePath(AppContext.BaseDirectory)` : l'agent lance le runner depuis le dossier de l'exe, mais le debug VS ou un lancement manuel peut partir d'ailleurs.
-API, Scheduler, Agent, TaskFlow.Runner : rien à coder, `WebApplication.CreateBuilder` / `Host.CreateDefaultBuilder` chargent déjà ces sources dans cet ordre (à vérifier pour chacun).
 
-**4. TaskFlow.Runner : `ServerId` calculé à partir du nom de la machine**
-- `appsettings.json` : supprimer `Runner.ServerId`.
-- Là où `ServerId` est lu :
+API, `Program.cs` : supprimer
 ```csharp
-var serverId = string.IsNullOrWhiteSpace(settings.ServerId)
-    ? $"{Environment.MachineName}.runner-01"
-    : settings.ServerId;
+builder.Configuration.AddJsonFile("appsettings.json", optional: false);
 ```
-La clé reste possible pour forcer une valeur. Aucun développeur n'a rien à configurer ; le POC obtient un identifiant propre à sa machine.
+`CreateBuilder` charge déjà ce fichier ; ajouté une seconde fois, en dernier, il écrase `appsettings.{Environnement}.json`, les user-secrets et les variables d'environnement.
+
+TaskFlow.Runner, `Program.cs` : supprimer le bloc `.ConfigureAppConfiguration(cfg => …)`. `Host.CreateDefaultBuilder` charge déjà les mêmes sources ; le bloc les ajoute une seconde fois.
+
+**4. TaskFlow.Runner : `ServerId`**
+`appsettings.json` : supprimer `Runner.ServerId`. Rien à coder : `Program.cs` utilise déjà `Environment.MachineName` quand la clé est vide (plus un suffixe propre à chaque processus). La clé reste possible pour forcer une valeur.
 
 **5. Fichiers d'environnement**
 - API : `appsettings.Test.json` est renommé `appsettings.Int.json` (valeurs du POC). Les valeurs propres au poste quittent `appsettings.json` pour `appsettings.Development.json`.
@@ -235,10 +230,6 @@ Une seule commande : les 5 projets partagent le même `UserSecretsId`, et chaque
 # puis redémarrer les services et le site IIS
 ```
 Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
-
-### À vérifier à l'implémentation
-- Où et comment TaskFlow.Runner lit `ServerId` (point 4).
-- Chargement des user-secrets en `Development` par chaque composant hébergé (point 3).
 
 ### Test (manuel)
 1. Poste de dev, profil VS : chaque composant démarre en `Development` et lit ses user-secrets ; `git status` ne montre aucune modification.
