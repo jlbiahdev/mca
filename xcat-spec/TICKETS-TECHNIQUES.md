@@ -425,6 +425,45 @@ Test : après un build, `C:\ProgramData\Styx\apps\hpclite\runner` contient l'exe
 
 ---
 
+## RUNNER-MACHINE (non prioritaire) — Le scheduler ne choisit que les runners de sa machine ; l'agent ne masque plus un exe introuvable
+
+Lié à #69. Ticket GitLab à créer.
+
+### Constat
+- `GridJobDispatchService.TryClaimOneAsync` prend le premier runner `idle` de `scheduler.runners`, sans vérifier qu'il se trouve sur la machine du scheduler. Quand plusieurs environnements partagent la même base (poste de dev et POC, par exemple), un scheduler peut prendre le runner d'une autre machine.
+- Pour compenser, `AgentController.Run` répond `Accepted()` sans rien lancer quand l'exe est introuvable et que `AgentSettings.LaunchEnvironment` vaut `"Local"`. Le scheduler croit alors le runner démarré : le `model_job` reste attribué à un runner qui ne tourne pas, sans aucune erreur visible.
+
+### Attendu
+- Le scheduler ne choisit que des runners dont le `host` désigne sa propre machine.
+- Un exe introuvable est une erreur : l'agent échoue, le scheduler fait son rollback et journalise l'erreur.
+- `LaunchEnvironment` disparaît de l'agent.
+
+### Code
+
+**Scheduler** — `GridJobDispatchService.TryClaimOneAsync`, étape 2 (choix du runner) :
+```sql
+SELECT id, name, host, exe_path
+FROM scheduler.runners
+WHERE status = 'idle'
+  AND lower(split_part(host, '.', 1)) = lower(@machineName)
+ORDER BY id ASC
+LIMIT 1
+FOR UPDATE SKIP LOCKED
+```
+`@machineName` = `Environment.MachineName`. La comparaison porte sur le nom court et ignore la casse : elle fonctionne que le script de déclaration ait saisi un nom court ou un nom complet (FQDN).
+
+**Agent**
+- `AgentController.Run` : supprimer `if ("Local".Equals(_settings.LaunchEnvironment)) return Accepted();`. La `FileNotFoundException` existante s'applique.
+- `AgentSettings` : supprimer `LaunchEnvironment`.
+- `appsettings.json` : supprimer `"AgentSettings": { "LaunchEnvironment": "Local" }`.
+
+### Test (manuel)
+1. Un seul runner `idle`, déclaré sur une autre machine que le scheduler : le job reste en attente, aucun runner n'est pris.
+2. Runner déclaré sur la machine du scheduler : il est pris et lancé normalement.
+3. Runner de la machine avec un `exe_path` invalide : l'agent échoue, le scheduler journalise « Agent unreachable … rolling back », le `model_job` et le runner reviennent à leur état initial.
+
+---
+
 ## LIMITE (backlog) — Nombre maximal de remises en file d'un run
 
 ### Constat
