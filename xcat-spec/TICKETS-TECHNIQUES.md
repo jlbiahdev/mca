@@ -226,7 +226,7 @@ ASPNETCORE_ENVIRONMENT = 'Int'
 ```powershell
 dotnet user-secrets set "Logs:Directory" "<dossier>" --project src/backend/Styx.Application.HpcLite/Scheduler
 ```
-Une seule commande : les 5 projets partagent le même `UserSecretsId`.
+Une seule commande : les 5 projets partagent le même `UserSecretsId`. Commande facultative : sans elle, les logs vont dans `C:\ProgramData\Styx\<composant>\logs` (dossier de repli, voir LOGS).
 
 **8. Machine POC : une fois, en administrateur**
 ```powershell
@@ -242,7 +242,7 @@ Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
 
 ### Test (manuel)
 1. Poste de dev, profil VS : chaque composant démarre en `Development` et lit ses user-secrets ; `git status` ne montre aucune modification.
-2. Un autre développeur récupère la branche sans rien configurer : les composants démarrent, les logs vont dans le dossier de repli, TaskFlow.Runner s'identifie avec le nom de sa machine.
+2. Un autre développeur récupère la branche sans rien configurer : les composants démarrent, les logs vont dans `C:\ProgramData\Styx\<composant>\logs`, TaskFlow.Runner s'identifie avec le nom de sa machine.
 3. POC : variable posée, services redémarrés, chaque composant lit `appsettings.Int.json`.
 
 ---
