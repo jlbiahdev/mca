@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "Styx.Application.HpcLite.Runner": {
+      "commandName": "Project",
+      "commandLineArgs": "--runner-id 1 --path \"<chemin du settings.json>\"",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
