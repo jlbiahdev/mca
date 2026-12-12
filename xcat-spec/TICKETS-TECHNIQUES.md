@@ -154,14 +154,14 @@ Deux environnements : **Development** (poste local) et **Int** (intégration / P
 | `nlog.config` | Structure des logs ; le dossier est lu dans la configuration. Jamais modifié pour un usage local. | oui |
 | `appsettings.json` | Valeurs communes à tous les environnements, sans nom de machine ni d'utilisateur | oui |
 | `appsettings.Development.json` / `appsettings.Int.json` | Valeurs propres à un environnement | oui |
-| user-secrets | Valeurs personnelles du développeur (aujourd'hui : son dossier de logs) | non |
+| user-secrets | Valeurs propres au développeur ou secrètes (chaîne de connexion) ; facultatif | non |
 
-Un développeur règle son poste une fois ; aucun fichier du dépôt n'est modifié.
+Un développeur n'a aucun fichier du dépôt à modifier pour son poste.
 
 ### Code
 
 **1. `.csproj` des 5 projets : un identifiant user-secrets partagé**
-Le scheduler a déjà un `UserSecretsId` (GUID) : on le garde et on le reprend tel quel dans les 4 autres projets. Un projet n'a qu'un `UserSecretsId` ; plusieurs projets peuvent partager le même. Chaque composant écrit sous son propre nom (`scheduler-…`, `agent-…`, `runner-…`) : un seul dossier de logs sert aux cinq.
+Le scheduler a déjà un `UserSecretsId` (GUID) : on le garde et on le reprend tel quel dans les 4 autres projets. Un projet n'a qu'un `UserSecretsId` ; plusieurs projets peuvent partager le même. Une valeur commune (la chaîne de connexion, par exemple) s'enregistre alors une seule fois pour les cinq.
 ```xml
 <PropertyGroup>
   <UserSecretsId><GUID du UserSecretsId du scheduler></UserSecretsId>
@@ -203,7 +203,7 @@ TaskFlow.Runner, `Program.cs` : supprimer le bloc `.ConfigureAppConfiguration(cf
 
 **5. Fichiers d'environnement**
 - API : `appsettings.Test.json` est renommé `appsettings.Int.json` (valeurs du POC). Les valeurs propres au poste quittent `appsettings.json` pour `appsettings.Development.json`.
-- Agent : supprimer `appsettings.Development.json` (il répète le `Logging` du fichier de base).
+- Agent, `appsettings.Development.json` : retirer le `Logging`, qui répète le fichier de base (le fichier garde `Logs.Directory`, voir LOGS).
 - Scheduler, `appsettings.json` : `"CallbackUrl": "http://localhost:5100/taskflow/taskState"` (`https` → `http` : Kestrel n'écoute qu'en `http` sur 5100).
 
 **6. `devops/config/*.psd1`**
@@ -216,13 +216,7 @@ DOTNET_ENVIRONMENT     = 'Int'
 ASPNETCORE_ENVIRONMENT = 'Int'
 ```
 
-**7. Poste de dev : une fois par développeur** (depuis la racine du dépôt)
-```powershell
-dotnet user-secrets set "Logs:Directory" "C:\ProgramData\Styx\logs" --project src/backend/Styx.Application.HpcLite/Scheduler
-```
-Une seule commande : les 5 projets partagent le même `UserSecretsId`, et chaque composant écrit sous son propre nom (`scheduler-…`, `agent-…`, `runner-…`) dans ce dossier.
-
-**8. Machine POC : une fois, en administrateur**
+**7. Machine POC : une fois, en administrateur**
 ```powershell
 [Environment]::SetEnvironmentVariable('DOTNET_ENVIRONMENT', 'Int', 'Machine')
 [Environment]::SetEnvironmentVariable('ASPNETCORE_ENVIRONMENT', 'Int', 'Machine')
@@ -247,17 +241,24 @@ Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
 
 ### Attendu
 - Le dossier des logs est le paramètre `Logs.Directory` (voir SETTINGS pour les niveaux de configuration) :
-  - poste du développeur : user-secrets ; `appsettings.Development.json` ne contient pas de `Logs.Directory` ;
-  - `appsettings.Int.json` : POC aujourd'hui, int ensuite.
+  - `appsettings.Development.json` : `C:\ProgramData\Styx\logs`, le même dossier pour tous les développeurs ; aucune commande à lancer sur le poste ;
+  - `appsettings.Int.json` : POC aujourd'hui, int ensuite ;
+  - `appsettings.json` : pas de `Logs.Directory` ; la production fixera le sien, le repli s'applique en attendant.
+  - Un développeur qui veut ses logs ailleurs peut le surcharger dans ses user-secrets (facultatif).
 - Clé absente : les logs vont dans `C:\ProgramData\Styx\<composant>\logs` (`${specialfolder:folder=CommonApplicationData}`), jamais dans `${basedir}` (`bin\`, vidé à chaque recompilation).
 - Logs et archives sont dans le même dossier ; chaque composant écrit sous son propre nom.
 - Une seule source EventLog pour les 5 composants : « Styx Backend ».
 
 ### Code
 
-**appsettings.Int.json** (POC) ; poste de dev : `dotnet user-secrets set "Logs:Directory" "C:\ProgramData\Styx\logs"` (voir SETTINGS)
+**appsettings.Development.json** (5 projets)
 ```json
-"Logs": { "Directory": "<dossier des logs>" }
+"Logs": { "Directory": "C:\\ProgramData\\Styx\\logs" }
+```
+
+**appsettings.Int.json** (5 projets)
+```json
+"Logs": { "Directory": "<dossier des logs du POC>" }
 ```
 
 **nlog.config des 5 composants** (exemple du scheduler)
@@ -305,7 +306,7 @@ Une erreur survenue avant la création du logger (appsettings absent, constructi
 - `UseNLog()` (Scheduler, Agent, API) et `AddNLogWeb("nlog.config")` (TaskFlow.Runner) rendent peut-être eux-mêmes l'`IConfiguration` de l'hôte disponible pour `${configsetting}`, selon la version du package NLog. Si c'est le cas, seuls les messages écrits avant la construction de l'hôte dépendent de l'ordre de création du logger.
 
 ### Test (manuel)
-1. Poste de dev (`Development`) : chaque composant écrit dans le `Logs.Directory` de ses user-secrets ; `git status` ne montre aucune modification.
+1. Poste de dev (`Development`), sans aucun réglage : chaque composant écrit dans `C:\ProgramData\Styx\logs` sous son propre nom ; `git status` ne montre aucune modification.
 2. Clé retirée : les logs vont dans `C:\ProgramData\Styx\<composant>\logs`.
 3. Le lendemain (ou après un changement de date) : l'archive est dans `<dossier des logs>/archive`, avec le nom du composant.
 4. POC (`Int`) : variable posée et services redémarrés, chaque composant écrit dans le dossier de son `appsettings.Int.json`.
