@@ -225,10 +225,26 @@ ASPNETCORE_ENVIRONMENT = 'Int'
 Les services Windows gardent l'environnement lu au démarrage de Windows : une variable système ajoutée ensuite n'est vue qu'après redémarrage de la machine ; redémarrer un service ou le site IIS ne suffit pas (à confirmer sur le POC). Le runner en hérite par l'agent.
 Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
 
+**8. Runner HpcLite : copie automatique pour le debug local**
+L'agent lance l'exe du runner depuis un dossier fixe ; la copie après build vers `.run\hpclite\runner` (dépôt) et le dossier de publication locale ne sont pas les mêmes, et l'agent peut lancer une version périmée. Un seul dossier, identique sur tous les postes :
+- `.csproj` du runner, cible `CopyRunnerToRunFolder` :
+```xml
+<RunnerRunDirectory>$(ProgramData)\Styx\run\hpclite\runner\</RunnerRunDirectory>
+```
+```xml
+<Copy SourceFiles="@(RunnerOutputFiles)" DestinationFiles="@(RunnerOutputFiles->'$(RunnerRunDirectory)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" ContinueOnError="true" />
+```
+  `ContinueOnError` : un runner en cours d'exécution verrouille son exe ; la copie échoue alors en avertissement au lieu de bloquer le build.
+- Agent, `appsettings.Development.json` : le paramètre d'`AgentSettings` qui donne le chemin de l'exe du runner vaut `C:\\ProgramData\\Styx\\run\\hpclite\\runner\\Styx.HpcLite.Runner.exe`.
+- Une fois : supprimer `.run\hpclite` dans le dépôt et l'ancien dossier de publication locale du runner.
+
+ProgramData sert d'ordinaire aux données plutôt qu'aux exécutables ; ce dossier ne concerne que le poste de dev.
+
 ### Test (manuel)
 1. Poste de dev, profil VS : chaque composant démarre en `Development` et lit ses user-secrets ; `git status` ne montre aucune modification.
 2. Un autre développeur, avec ses user-secrets habituels (chaîne de connexion), récupère la branche : aucun fichier versionné n'est à modifier pour démarrer. TaskFlow.Runner s'identifie en `<machine>-<suffixe>`.
 3. POC : variable posée, machine redémarrée, chaque composant lit `appsettings.Int.json`.
+4. Poste de dev : après un build du runner, `C:\ProgramData\Styx\run\hpclite\runner` contient l'exe à jour ; un job grid lancé par l'agent produit `runner-…` dans le dossier des logs.
 
 ---
 
@@ -245,7 +261,10 @@ Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
   - `appsettings.Development.json` : `C:\ProgramData\Styx\logs`, le même dossier pour tous les développeurs ; aucune commande à lancer sur le poste ;
   - `appsettings.Int.json` : POC aujourd'hui, int ensuite ;
   - `appsettings.json` : pas de `Logs.Directory` ; la production fixera le sien, le repli s'applique en attendant.
-  - Un développeur qui veut ses logs ailleurs peut le surcharger dans ses user-secrets (facultatif).
+  - Aucun `Logs:Directory` dans les user-secrets : il l'emporterait sur `appsettings.Development.json`. Un développeur qui l'a enregistré avec une version précédente de ce ticket le supprime :
+    ```powershell
+    dotnet user-secrets remove "Logs:Directory" --project src/backend/Styx.Application.HpcLite/Scheduler
+    ```
 - Clé absente : les logs vont dans `C:\ProgramData\Styx\logs` (`${specialfolder:folder=CommonApplicationData}`), le même dossier qu’en `Development`, jamais dans `${basedir}` (`bin\`, vidé à chaque recompilation).
 - Logs et archives sont dans le même dossier ; chaque composant écrit sous son propre nom.
 - Une seule source EventLog pour les 5 composants : « Styx Backend ».
