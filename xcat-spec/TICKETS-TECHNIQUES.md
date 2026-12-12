@@ -199,8 +199,7 @@ builder.Configuration.AddJsonFile("appsettings.json", optional: false);
 
 TaskFlow.Runner, `Program.cs` : supprimer le bloc `.ConfigureAppConfiguration(cfg => …)`. `Host.CreateDefaultBuilder` charge déjà les mêmes sources ; le bloc les ajoute une seconde fois.
 
-**4. TaskFlow.Runner : `ServerId`**
-`appsettings.json` : supprimer `Runner.ServerId`. Rien à coder : `Program.cs` utilise déjà `Environment.MachineName` quand la clé est vide (plus un suffixe propre à chaque processus). La clé reste possible pour forcer une valeur.
+**4. TaskFlow.Runner, `appsettings.json`** : `"ServerId": ""`. Le `Program.cs` utilise alors `Environment.MachineName`. Une valeur renseignée reste possible pour forcer un identifiant.
 
 **5. Fichiers d'environnement**
 - API : `appsettings.Test.json` est renommé `appsettings.Int.json` (valeurs du POC). Les valeurs propres au poste quittent `appsettings.json` pour `appsettings.Development.json`.
@@ -233,7 +232,7 @@ Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
 
 ### Test (manuel)
 1. Poste de dev, profil VS : chaque composant démarre en `Development` et lit ses user-secrets ; `git status` ne montre aucune modification.
-2. Un autre développeur récupère la branche sans rien configurer : les composants démarrent, les logs vont dans `C:\ProgramData\Styx\<composant>\logs`, TaskFlow.Runner s'identifie avec le nom de sa machine.
+2. Un autre développeur, avec ses user-secrets habituels (chaîne de connexion), récupère la branche : aucun fichier versionné n'est à modifier pour démarrer. TaskFlow.Runner s'identifie en `<machine>-<suffixe>`.
 3. POC : variable posée, services redémarrés, chaque composant lit `appsettings.Int.json`.
 
 ---
