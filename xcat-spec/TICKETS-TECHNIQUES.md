@@ -423,6 +423,7 @@ Les projets exécutables copient leurs binaires après chaque build VS (cible `C
 - ProgramData sert d'ordinaire aux données plutôt qu'aux exécutables ; ce dossier ne concerne que le poste de dev.
 
 Test : après un build, `C:\ProgramData\Styx\apps\hpclite\runner` contient l'exe à jour ; un job grid lancé par l'agent produit `runner-…` dans le dossier des logs.
+
 ---
 
 ## LIMITE (backlog) — Nombre maximal de remises en file d'un run
