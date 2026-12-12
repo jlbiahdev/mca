@@ -245,7 +245,7 @@ Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
   - `appsettings.Int.json` : POC aujourd'hui, int ensuite ;
   - `appsettings.json` : pas de `Logs.Directory` ; la production fixera le sien, le repli s'applique en attendant.
   - Un développeur qui veut ses logs ailleurs peut le surcharger dans ses user-secrets (facultatif).
-- Clé absente : les logs vont dans `C:\ProgramData\Styx\<composant>\logs` (`${specialfolder:folder=CommonApplicationData}`), jamais dans `${basedir}` (`bin\`, vidé à chaque recompilation).
+- Clé absente : les logs vont dans `C:\ProgramData\Styx\logs` (`${specialfolder:folder=CommonApplicationData}`), le même dossier qu’en `Development`, jamais dans `${basedir}` (`bin\`, vidé à chaque recompilation).
 - Logs et archives sont dans le même dossier ; chaque composant écrit sous son propre nom.
 - Une seule source EventLog pour les 5 composants : « Styx Backend ».
 
@@ -263,20 +263,20 @@ Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
 
 **nlog.config des 5 composants** (exemple du scheduler)
 ```xml
-fileName="${configsetting:item=Logs.Directory:default=${specialfolder:folder=CommonApplicationData}/Styx/HpcLite.Scheduler/logs}/scheduler-${shortdate}.log"
-archiveFileName="${configsetting:item=Logs.Directory:default=${specialfolder:folder=CommonApplicationData}/Styx/HpcLite.Scheduler/logs}/archive/scheduler-{#}.log"
+fileName="${configsetting:item=Logs.Directory:default=${specialfolder:folder=CommonApplicationData}/Styx/logs}/scheduler-${shortdate}.log"
+archiveFileName="${configsetting:item=Logs.Directory:default=${specialfolder:folder=CommonApplicationData}/Styx/logs}/archive/scheduler-{#}.log"
 ```
 ```xml
 <target xsi:type="EventLog" name="eventlog" source="Styx Backend" log="Application" … />
 ```
 
-| Projet | Préfixe | Dossier de repli (sous `ProgramData\Styx`) |
-|---|---|---|
-| HpcLite.Agent | `agent` | `HpcLite.Agent\logs` |
-| HpcLite.Runner | `runner` | `HpcLite.Runner\logs` |
-| HpcLite.Scheduler | `scheduler` | `HpcLite.Scheduler\logs` |
-| TaskFlow.Runner | `taskflow` | `TaskFlow.Runner\logs` |
-| Front.WebApi | `api` | `Front.WebApi\logs` |
+| Projet | Préfixe (logs et archives) |
+|---|---|
+| HpcLite.Agent | `agent` |
+| HpcLite.Runner | `runner` |
+| HpcLite.Scheduler | `scheduler` |
+| TaskFlow.Runner | `taskflow` |
+| Front.WebApi | `api` |
 
 Le séparateur de clé de `${configsetting}` est le point (`Logs.Directory`), pas `:`.
 
@@ -304,10 +304,11 @@ Une erreur survenue avant la création du logger (appsettings absent, constructi
 
 ### À vérifier à l'implémentation
 - `UseNLog()` (Scheduler, Agent, API) et `AddNLogWeb("nlog.config")` (TaskFlow.Runner) rendent peut-être eux-mêmes l'`IConfiguration` de l'hôte disponible pour `${configsetting}`, selon la version du package NLog. Si c'est le cas, seuls les messages écrits avant la construction de l'hôte dépendent de l'ordre de création du logger.
+- POC : l'API sous IIS (identité de son pool d'applications) peut créer son fichier dans `C:\ProgramData\Styx\logs` quand un service a créé le dossier avant elle. Sinon, donner les droits au déploiement.
 
 ### Test (manuel)
 1. Poste de dev (`Development`), sans aucun réglage : chaque composant écrit dans `C:\ProgramData\Styx\logs` sous son propre nom ; `git status` ne montre aucune modification.
-2. Clé retirée : les logs vont dans `C:\ProgramData\Styx\<composant>\logs`.
+2. Clé retirée : les logs vont dans `C:\ProgramData\Styx\logs`.
 3. Le lendemain (ou après un changement de date) : l'archive est dans `<dossier des logs>/archive`, avec le nom du composant.
 4. POC (`Int`) : variable posée et services redémarrés, chaque composant écrit dans le dossier de son `appsettings.Int.json`.
 5. Une erreur provoquée apparaît dans l'Observateur d'événements, journal Application, source « Styx Backend ».
