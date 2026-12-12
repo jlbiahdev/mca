@@ -407,18 +407,18 @@ Chaque composant a ses propres fichiers d'environnement, chargés après `appset
 5. Une erreur provoquée apparaît dans l'Observateur d'événements, journal Application, source « Styx Backend ».
 
 
-### Déploiement local : `C:\ProgramData\Styx\apps`
-Les projets exécutables copient leurs binaires après chaque build VS (cible `CopyRunnerToRunFolder` pour le runner, même principe pour les autres). La destination passe de `.run` (dans le dépôt) à `C:\ProgramData\Styx\apps`, identique sur tous les postes ; l'arborescence sous `apps` reste celle de `.run`.
-- `.csproj` (exemple du runner) :
+### Déploiement local du runner : `C:\ProgramData\Styx\apps`
+L'agent lance le runner depuis le dossier enregistré en base. Seul le runner a besoin d'une copie locale : son `.csproj` copie ses binaires après chaque build VS (cible `CopyRunnerToRunFolder`). La destination passe de `.run\hpclite\runner` (dans le dépôt) à `C:\ProgramData\Styx\apps\hpclite\runner`, identique sur tous les postes.
+- `.csproj` du runner :
 ```xml
 <RunnerRunDirectory>$(ProgramData)\Styx\apps\hpclite\runner\</RunnerRunDirectory>
 ```
 ```xml
 <Copy SourceFiles="@(RunnerOutputFiles)" DestinationFiles="@(RunnerOutputFiles->'$(RunnerRunDirectory)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" ContinueOnError="true" />
 ```
-  `ContinueOnError` : un exe en cours d'exécution est verrouillé ; la copie échoue alors en avertissement au lieu de bloquer le build.
+  `ContinueOnError` : un runner en cours d'exécution verrouille son exe ; la copie échoue alors en avertissement au lieu de bloquer le build.
 - En base : le dossier du runner enregistré pour le poste de dev (script SQL de déclaration des runners) devient `C:\ProgramData\Styx\apps\hpclite\runner`. L'agent lance ainsi toujours la dernière version compilée.
-- Une fois : supprimer `.run` dans le dépôt et l'ancien dossier de publication locale.
+- Une fois : supprimer `.run\hpclite\runner` dans le dépôt et l'ancien dossier de publication locale du runner.
 - ProgramData sert d'ordinaire aux données plutôt qu'aux exécutables ; ce dossier ne concerne que le poste de dev.
 
 Test : après un build, `C:\ProgramData\Styx\apps\hpclite\runner` contient l'exe à jour ; un job grid lancé par l'agent produit `runner-…` dans le dossier des logs.
