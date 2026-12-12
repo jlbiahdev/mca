@@ -316,19 +316,50 @@ try
 {
     // … suite inchangée, sans le bloc « 2. Charger la configuration »
 ```
-- **TaskFlow.Runner** : la configuration est construite par `Host.CreateDefaultBuilder` ; la passer à NLog dans `ConfigureLogging`, juste avant `AddNLogWeb`. Le logger du haut du fichier ne change pas.
+- **TaskFlow.Runner** : avec `Host.CreateDefaultBuilder`, la configuration n'existe qu'à `Build()` ; NLog ne peut pas la recevoir avant, et tout ce qui est écrit avant (y compris le `Fatal` d'une erreur dans `ConfigureServices`) part dans le dossier de repli. Passer à `Host.CreateApplicationBuilder` (projet `net8.0`, SDK Worker), dont la configuration existe dès la création du builder : même schéma que Scheduler, Agent et API.
 ```csharp
-.ConfigureLogging((ctx, logging) =>
-{
-    logging.ClearProviders();
-    logging.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace);
-    LogManager.Setup().SetupExtensions(e => e.RegisterConfigSettings(ctx.Configuration));
-    logging.AddNLogWeb("nlog.config");
-})
-```
-Seul le message « TaskFlow Runner starts… », écrit avant la construction de l'hôte, part dans le dossier de repli.
+DefaultTypeMap.MatchNamesWithUnderscores = true;
 
-Une erreur survenue avant la création du logger (appsettings absent ou invalide) n'est pas écrite dans le fichier de log ; elle reste visible en console et dans le journal .NET. Le repli valant la valeur de `Development`, l'ordre n'a d'effet que là où `Logs.Directory` diffère du repli (POC).
+var builder = Host.CreateApplicationBuilder(args);
+
+var logger = LogManager.Setup()
+    .SetupExtensions(e => e.RegisterConfigSettings(builder.Configuration))
+    .LoadConfigurationFromFile("nlog.config")
+    .GetCurrentClassLogger();
+
+try
+{
+    logger.Info("TaskFlow Runner starts...");
+
+    builder.Services.AddWindowsService();
+
+    // Contenu actuel de ConfigureServices, avec
+    // ctx.Configuration → builder.Configuration et services → builder.Services
+    var clientOptions = builder.Configuration
+        .GetSection(RunnerOptions.Section)
+        .Get<RunnerOptions>() ?? new RunnerOptions();
+    // … ServerId, connectionString, TaskFlowOptions, repository, exécuteurs, workers
+
+    builder.Logging.ClearProviders();
+    builder.Logging.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace);
+    builder.Logging.AddNLogWeb();   // nlog.config est déjà chargé au-dessus
+
+    var host = builder.Build();
+    await host.RunAsync();
+}
+catch (Exception ex)
+{
+    logger.Fatal(ex, "Unexpected Runner shutdown.");
+    throw;
+}
+finally
+{
+    LogManager.Shutdown();
+}
+```
+`nlog.config` n'est plus chargé qu'une fois. `CreateApplicationBuilder` charge les mêmes sources que `CreateDefaultBuilder` (appsettings, fichier d'environnement, user-secrets en `Development`, variables d'environnement, arguments). Le contenu de `ConfigureServices` est repris tel quel.
+
+Une erreur survenue avant la création du logger (appsettings absent ou invalide) n'est pas écrite dans le fichier de log ; elle reste visible en console et dans le journal .NET.
 
 ### Déploiement
 - `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` : voir SETTINGS, point 7.
@@ -338,7 +369,7 @@ Une erreur survenue avant la création du logger (appsettings absent ou invalide
 ```
 
 ### À vérifier à l'implémentation
-- `UseNLog()` (Scheduler, Agent, API) et `AddNLogWeb("nlog.config")` (TaskFlow.Runner) rendent peut-être eux-mêmes l'`IConfiguration` de l'hôte disponible pour `${configsetting}`, selon la version du package NLog. Si c'est le cas, seuls les messages écrits avant la construction de l'hôte dépendent de l'ordre de création du logger.
+- TaskFlow.Runner : code non testé, notamment `AddNLogWeb()` sans argument (il doit reprendre la configuration NLog déjà chargée).
 - POC : l'API sous IIS (identité de son pool d'applications) peut créer son fichier dans `C:\ProgramData\Styx\logs` quand un service a créé le dossier avant elle. Sinon, donner les droits au déploiement.
 
 ### Test (manuel)
