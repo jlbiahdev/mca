@@ -220,14 +220,15 @@ ASPNETCORE_ENVIRONMENT = 'Int'
 ```powershell
 [Environment]::SetEnvironmentVariable('DOTNET_ENVIRONMENT', 'Int', 'Machine')
 [Environment]::SetEnvironmentVariable('ASPNETCORE_ENVIRONMENT', 'Int', 'Machine')
-# puis redémarrer les services et le site IIS
+# puis redémarrer la machine
 ```
+Les services Windows gardent l'environnement lu au démarrage de Windows : une variable système ajoutée ensuite n'est vue qu'après redémarrage de la machine ; redémarrer un service ou le site IIS ne suffit pas (à confirmer sur le POC). Le runner en hérite par l'agent.
 Sous Linux : `Environment=DOTNET_ENVIRONMENT=Int` dans l'unité systemd.
 
 ### Test (manuel)
 1. Poste de dev, profil VS : chaque composant démarre en `Development` et lit ses user-secrets ; `git status` ne montre aucune modification.
 2. Un autre développeur, avec ses user-secrets habituels (chaîne de connexion), récupère la branche : aucun fichier versionné n'est à modifier pour démarrer. TaskFlow.Runner s'identifie en `<machine>-<suffixe>`.
-3. POC : variable posée, services redémarrés, chaque composant lit `appsettings.Int.json`.
+3. POC : variable posée, machine redémarrée, chaque composant lit `appsettings.Int.json`.
 
 ---
 
@@ -281,7 +282,7 @@ archiveFileName="${configsetting:item=Logs.Directory:default=${specialfolder:fol
 Le séparateur de clé de `${configsetting}` est le point (`Logs.Directory`), pas `:`.
 
 **Program.cs** : NLog reçoit la configuration avant de lire `nlog.config`, sinon `${configsetting}` renvoie une valeur vide et les logs partent dans le dossier de repli. Aujourd'hui, dans les 5 projets, le logger est créé avant la configuration.
-- Scheduler, Agent, API : créer le logger juste après `WebApplication.CreateBuilder(args)` (l'API garde `Path.Combine(AppContext.BaseDirectory, "nlog.config")`) :
+- **Scheduler, Agent, API** : sortir `WebApplication.CreateBuilder(args)` du `try` et créer le logger juste après ; le `catch` garde ainsi l'accès au logger. L'API garde `Path.Combine(AppContext.BaseDirectory, "nlog.config")`.
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
 
@@ -289,14 +290,48 @@ var logger = LogManager.Setup()
     .SetupExtensions(e => e.RegisterConfigSettings(builder.Configuration))
     .LoadConfigurationFromFile("nlog.config")
     .GetCurrentClassLogger();
-```
-- Runner HpcLite : même code, juste après la construction de `configuration` (`RegisterConfigSettings(configuration)`).
-- TaskFlow.Runner : la configuration n'existe qu'après `Host.CreateDefaultBuilder(...).Build()` ; le logger est créé après, avec `host.Services.GetRequiredService<IConfiguration>()`.
 
-Une erreur survenue avant la création du logger (appsettings absent, construction de l'hôte) n'est plus écrite dans le fichier de log ; elle reste visible en console et dans le journal .NET.
+try
+{
+    logger.Info("HpcLite Scheduler démarrage...");
+    builder.Host.UseWindowsService(...);
+    // … suite inchangée, sans la ligne var builder = …
+```
+- **Runner HpcLite** : construire `configuration` (voir SETTINGS, point 3) avant le logger et hors du `try` ; supprimer le bloc « 2. Charger la configuration » du `try`.
+```csharp
+var environmentName = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") ?? Environments.Production;
+var configuration = new ConfigurationBuilder()
+    .AddJsonFile("appsettings.json", optional: false)
+    .AddJsonFile($"appsettings.{environmentName}.json", optional: true)
+    .AddEnvironmentVariables()
+    .AddUserSecrets<Program>(optional: true)
+    .Build();
+
+var logger = LogManager.Setup()
+    .SetupExtensions(e => e.RegisterConfigSettings(configuration))
+    .LoadConfigurationFromFile("nlog.config")
+    .GetCurrentClassLogger();
+
+try
+{
+    // … suite inchangée, sans le bloc « 2. Charger la configuration »
+```
+- **TaskFlow.Runner** : la configuration est construite par `Host.CreateDefaultBuilder` ; la passer à NLog dans `ConfigureLogging`, juste avant `AddNLogWeb`. Le logger du haut du fichier ne change pas.
+```csharp
+.ConfigureLogging((ctx, logging) =>
+{
+    logging.ClearProviders();
+    logging.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace);
+    LogManager.Setup().SetupExtensions(e => e.RegisterConfigSettings(ctx.Configuration));
+    logging.AddNLogWeb("nlog.config");
+})
+```
+Seul le message « TaskFlow Runner starts… », écrit avant la construction de l'hôte, part dans le dossier de repli.
+
+Une erreur survenue avant la création du logger (appsettings absent ou invalide) n'est pas écrite dans le fichier de log ; elle reste visible en console et dans le journal .NET. Le repli valant la valeur de `Development`, l'ordre n'a d'effet que là où `Logs.Directory` diffère du repli (POC).
 
 ### Déploiement
-- Sur chaque machine, une fois : `DOTNET_ENVIRONMENT=Int` en variable système (et `ASPNETCORE_ENVIRONMENT=Int` pour l'API), puis redémarrage des services. Le runner en hérite par l'agent. Sous Linux, la même variable s'écrira dans l'unité systemd.
+- `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` : voir SETTINGS, point 7.
 - Sur chaque machine, une fois, en administrateur : enregistrer la source EventLog.
 ```powershell
 [System.Diagnostics.EventLog]::CreateEventSource('Styx Backend', 'Application')
@@ -310,7 +345,7 @@ Une erreur survenue avant la création du logger (appsettings absent, constructi
 1. Poste de dev (`Development`), sans aucun réglage : chaque composant écrit dans `C:\ProgramData\Styx\logs` sous son propre nom ; `git status` ne montre aucune modification.
 2. Clé retirée : les logs vont dans `C:\ProgramData\Styx\logs`.
 3. Le lendemain (ou après un changement de date) : l'archive est dans `<dossier des logs>/archive`, avec le nom du composant.
-4. POC (`Int`) : variable posée et services redémarrés, chaque composant écrit dans le dossier de son `appsettings.Int.json`.
+4. POC (`Int`) : variable posée et machine redémarrée, chaque composant écrit dans le dossier de son `appsettings.Int.json`.
 5. Une erreur provoquée apparaît dans l'Observateur d'événements, journal Application, source « Styx Backend ».
 
 ---
